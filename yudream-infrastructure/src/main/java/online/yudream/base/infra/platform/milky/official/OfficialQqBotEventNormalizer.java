@@ -511,22 +511,8 @@ public final class OfficialQqBotEventNormalizer {
         if (!blank(content)) {
             segments.add(Map.of("type", "text", "data", Map.of("text", content)));
         }
-        JsonNode attachments = data.path("attachments");
-        if (attachments.isArray()) {
-            for (JsonNode attachment : attachments) {
-                String url = firstNonBlank(text(attachment, "url"), text(attachment, "resource_url"));
-                String contentType = text(attachment, "content_type");
-                String type = contentType != null && contentType.startsWith("image/") ? "image"
-                        : contentType != null && contentType.startsWith("audio/") ? "record"
-                        : contentType != null && contentType.startsWith("video/") ? "video"
-                        : "file";
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("uri", url);
-                payload.put("url", url);
-                payload.put("file", url);
-                segments.add(Map.of("type", type, "data", payload));
-            }
-        }
+        appendMedia(data.path("attachments"), segments, 0);
+        appendMedia(data.path("msg_elements"), segments, 0);
         JsonNode messageReference = data.path("message_reference");
         if (!messageReference.isMissingNode() && !messageReference.isNull()) {
             String replyId = firstNonBlank(text(messageReference, "message_id"), text(messageReference, "id"));
@@ -545,6 +531,29 @@ public final class OfficialQqBotEventNormalizer {
             }
         }
         return List.copyOf(segments);
+    }
+
+    private static void appendMedia(JsonNode node, List<Map<String, Object>> segments, int depth) {
+        if (node == null || node.isNull() || depth > 8 || segments.size() >= 128) return;
+        if (node.isArray()) { for (JsonNode child : node) appendMedia(child, segments, depth + 1); return; }
+        if (!node.isObject()) return;
+        String url = firstNonBlank(text(node, "url"), text(node, "resource_url"), text(node, "file_url"), text(node, "download_url"));
+        if (!blank(url)) {
+            String contentType = text(node, "content_type", "contentType", "mime_type");
+            String type = contentType != null && contentType.startsWith("image/") ? "image"
+                    : contentType != null && contentType.startsWith("audio/") ? "record"
+                    : contentType != null && contentType.startsWith("video/") ? "video" : "file";
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("uri", url); payload.put("url", url); payload.put("file", url);
+            String name = text(node, "filename", "file_name", "name", "fileName");
+            if (!blank(name)) payload.put("file_name", name);
+            String id = text(node, "file_id"); if (!blank(id)) payload.put("file_id", id);
+            if (!blank(contentType)) payload.put("content_type", contentType);
+            Map<String, Object> segment = Map.of("type", type, "data", payload);
+            if (!segments.contains(segment)) segments.add(segment);
+        }
+        var fields = node.fields();
+        while (fields.hasNext()) { var child = fields.next().getValue(); if (child.isContainerNode()) appendMedia(child, segments, depth + 1); }
     }
 
     static boolean directedAtBot(String type) {

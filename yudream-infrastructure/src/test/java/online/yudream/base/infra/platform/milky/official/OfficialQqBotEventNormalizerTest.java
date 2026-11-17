@@ -12,6 +12,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OfficialQqBotEventNormalizerTest {
+    @org.junit.jupiter.api.Test
+    void preservesFilesInAttachmentsAndNestedReferences() throws Exception {
+        var data = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                {"attachments":[{"filename":"building.litematic","url":"https://files.qq.com/a","content_type":"application/octet-stream"}],
+                 "msg_elements":[{"message_type":103,"data":{"attachments":[{"file_name":"other.nbt","file_url":"https://files.qq.com/b","content_type":"application/octet-stream"}]}}]}
+                """);
+        var segments = OfficialQqBotEventNormalizer.segments(data);
+        org.assertj.core.api.Assertions.assertThat(segments).hasSize(2);
+        assertEquals("building.litematic", ((Map<?,?>)segments.get(0).get("data")).get("file_name"));
+        assertEquals("https://files.qq.com/b", ((Map<?,?>)segments.get(1).get("data")).get("url"));
+    }
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final OfficialQqBotSessionStore sessions = new OfficialQqBotSessionStore();
