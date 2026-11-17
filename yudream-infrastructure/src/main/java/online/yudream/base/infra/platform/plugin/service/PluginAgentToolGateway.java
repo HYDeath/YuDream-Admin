@@ -63,6 +63,34 @@ public class PluginAgentToolGateway implements AgentPluginToolGateway {
         return Map.copyOf(modules);
     }
 
+    @Override
+    public List<AiAgentTool> assistantTools(Long userId, List<String> permissionCodes) {
+        List<AiAgentTool> result = new java.util.ArrayList<>();
+        registry.toolsByPlugin().forEach((plugin, tools) -> tools.forEach(tool -> {
+            var descriptor = tool.descriptor();
+            if (descriptor == null || descriptor.risk() != PluginAiToolRisk.READ || descriptor.requiresConfirmation()
+                    || !descriptor.allowedTriggers().contains("MENTION")) return;
+            var execution = new PluginAiExecutionContext(userId, "", "", "", "", "MENTION", "",
+                    permissionCodes, List.of(descriptor.name()), List.of());
+            if (!execution.hasPermission(descriptor.permissionCode())) return;
+            AiAgentTool bound = new PluginAiToolAdapter(tool, pluginModuleCode(plugin), execution);
+            result.add(new AiAgentTool() {
+                @Override public AiAgentToolDescriptor descriptor() { return bound.descriptor(); }
+                @Override public AgentToolRisk risk() { return AgentToolRisk.READ; }
+                @Override public boolean requiresConfirmation() { return false; }
+                // 此包装已绑定官网会话身份和权限，按普通只读工具执行；原插件工作流仍走原生重绑定。
+                @Override public boolean pluginProvided() { return false; }
+                @Override public String moduleCode() { return bound.moduleCode(); }
+                @Override public AiAgentToolResult execute(AiAgentToolCall call) {
+                    if (userId == null || !registry.tools(plugin).contains(tool))
+                        throw new BizException("插件或登录会话已不可用，请重新发起查询");
+                    return bound.execute(call);
+                }
+            });
+        }));
+        return List.copyOf(result);
+    }
+
     private static String pluginModuleCode(String pluginCode) {
         return online.yudream.base.domain.platform.ai.valobj.AiToolModules.PLUGIN_PREFIX
                 + (pluginCode == null ? "plugin" : pluginCode);
@@ -95,9 +123,13 @@ public class PluginAgentToolGateway implements AgentPluginToolGateway {
         }
 
         private PluginAiToolAdapter(PluginAiTool tool, String moduleCode) {
+            this(tool, moduleCode, PluginAiToolExecutionScope.current());
+        }
+
+        private PluginAiToolAdapter(PluginAiTool tool, String moduleCode, PluginAiExecutionContext execution) {
             this.tool = tool;
             this.moduleCode = moduleCode;
-            this.context = PluginAiToolExecutionScope.current();
+            this.context = execution;
             PluginAiToolDescriptor source = tool.descriptor();
             this.descriptor = new AiAgentToolDescriptor(
                     source.name(),

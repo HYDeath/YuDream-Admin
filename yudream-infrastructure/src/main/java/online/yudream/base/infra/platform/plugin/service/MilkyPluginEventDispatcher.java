@@ -33,6 +33,7 @@ import java.util.Arrays;
 import java.io.ByteArrayInputStream;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -63,6 +64,9 @@ public class MilkyPluginEventDispatcher {
     static final long MENU_IMAGE_DEADLINE_SECONDS = 15;
     /** 无插件归属指令在菜单中的分组名，也是 /菜单 过滤系统指令的伪 code。 */
     static final String SYSTEM_MENU_GROUP = "系统";
+    /** QQ 官方菜单只展示服务器实际启用的服务；群管理默认命令由 QQ 后台负责，避免混入机器人业务菜单。 */
+    private static final Set<String> HIDDEN_MENU_COMMANDS = Set.of(
+            "准@我", "灌特我", "举报", "举办", "搜消息", "禁言", "处理举报", "撤销警告", "警告");
 
     @EventListener
     public void dispatch(MilkyEventPublished published) {
@@ -96,6 +100,10 @@ public class MilkyPluginEventDispatcher {
                 dispatchButtonClick(connectionId, event, data, additionalReferrer);
                 return;
             }
+            if ("group_member_decrease".equals(event.eventType()) || "group_member_increase".equals(event.eventType())) {
+                dispatchMemberLeave(connectionId, event, data, additionalReferrer);
+                return;
+            }
             if (!isMessageEvent(event.eventType())) {
                 return;
             }
@@ -117,10 +125,15 @@ public class MilkyPluginEventDispatcher {
             copyOfficialReplyIds(data, referrer);
             String replyMessageId = replyMessageId(data.get("segments"));
             if (replyMessageId != null) referrer.put("replyMessageId", replyMessageId);
-            Parsed command = parseCommand(content);
             MilkyConnection connection = connectionOf(connectionId);
+            // 官方 QQ 的定向消息（私聊或 @机器人）已经明确指向机器人，
+            // 允许用户直接发送“签到/在线/绑定”这类关键词；普通群聊和
+            // Milky 连接仍要求 / 或 ! 前缀，避免把日常聊天当成插件指令。
+            Parsed command = parseCommand(content, connection != null && connection.official()
+                    && officialDirectedAtBot(data));
             String scene = firstText(data, "message_scene");
             String groupOpenid = officialGroupOpenid(connection, scene, channelId);
+            addMessagingIdentityReferrer(referrer, connection, scene, groupOpenid);
             // 发送者的站点身份随事件 referrer 下发：插件侧群消息广播可直接显示用户名称/昵称。
             User user = identities.findUserByEvent(connection, scene, userId, groupOpenid).orElse(null);
             if (user != null) {
@@ -154,6 +167,14 @@ public class MilkyPluginEventDispatcher {
                     bindBotMention(pluginEvent, command, connection);
                     return;
                 }
+                // 只把宿主命令总线已注册的指令交给 publishCommand。
+                // QQ 机器人插件还保留了可配置的业务触发词（在线、背包、模板等），
+                // 这些词由它自己的 CommandMatcher 处理；若在这里无条件消费，
+                // 官方定向消息的无前缀模式会让它们永远收不到普通消息事件。
+                if (!isRegisteredCommand(command.name())) {
+                    runtime.publishMessagingEvent(pluginEvent);
+                    return;
+                }
                 if (user == null && !"绑定".equals(command.name()) && (requiresBound() || commandRequiresBound(command.name()))) {
                     replyBindHint(pluginEvent);
                     return;
@@ -184,6 +205,7 @@ public class MilkyPluginEventDispatcher {
         }
         Map<String, Object> referrer = new java.util.LinkedHashMap<>(additionalReferrer);
         referrer.put("requestId", request.requestId());
+        addMessagingIdentityReferrer(referrer, connectionOf(connectionId), "group", request.groupId());
         String comment = request.comment();
         if (comment != null) {
             referrer.put("comment", comment);
@@ -192,6 +214,29 @@ public class MilkyPluginEventDispatcher {
                 comment, null, null, referrer, event.eventType(), data, connectionId,
                 event.selfId(), request.requestId());
         runtime.publishMessagingEvent(pluginEvent);
+    }
+
+    private void dispatchMemberLeave(String connectionId,
+                                     online.yudream.base.domain.platform.milky.model.MilkyModels.Event event,
+                                     Map<String, Object> data, Map<String, Object> additionalReferrer) {
+        // 退群目标与操作者可能不同，不能复用消息的 sender_id 优先规则。
+        String userId = firstText(data, "user_id", "member_id", "member_openid");
+        String groupId = firstText(data, "group_id", "group_uin", "group_openid", "peer_id");
+        if (userId == null || groupId == null) {
+            log.warn("Ignoring incomplete Milky member leave event: connectionId={}, selfId={}",
+                    connectionId, event.selfId());
+            return;
+        }
+        if (userId.equals(text(event.selfId()))) {
+            return;
+        }
+        Map<String, Object> referrer = new java.util.LinkedHashMap<>(additionalReferrer);
+        referrer.put("message_scene", "group");
+        MilkyConnection connection = connectionOf(connectionId);
+        addMessagingIdentityReferrer(referrer, connection, "group", officialGroupOpenid(connection, "group", groupId));
+        runtime.publishMessagingEvent(new PluginEvent(String.valueOf(event.time()), event.eventType(), "milky",
+                userId, groupId, null, null, null, referrer, event.eventType(), data, connectionId,
+                event.selfId(), firstText(data, "message_seq", "notification_seq", "event_id")));
     }
 
     static Map<String, Object> eventData(online.yudream.base.domain.platform.milky.model.MilkyModels.Event event) {
@@ -269,7 +314,7 @@ public class MilkyPluginEventDispatcher {
     }
 
     private CompletionStage<?> menu(PluginEvent event, User user, String pluginFilter) {
-        var accessible = commands.listAccessible(user == null ? null : user.getId());
+        var accessible = menuCommands(user == null ? null : user.getId());
         String filter = effectiveMenuFilter(accessible, pluginFilter);
         var commandList = filterCommands(accessible, filter);
         if (officialConnection(event.connectionId())) {
@@ -343,7 +388,7 @@ public class MilkyPluginEventDispatcher {
         }
         AtomicBoolean fallbackStarted = new AtomicBoolean();
         try {
-            var accessible = commands.listAccessible(user == null ? null : user.getId());
+            var accessible = menuCommands(user == null ? null : user.getId());
             String filter = effectiveMenuFilter(accessible, pluginFilter);
             var commandList = filterCommands(accessible, filter);
             CompletionStage<?> imageSend = renderer.html(commandMenuHtmlTemplate(nickname(user), commandList, filter != null))
@@ -365,7 +410,7 @@ public class MilkyPluginEventDispatcher {
      * 渲染或图片发送失败时降级为 markdown 文字菜单 + 同一组按钮。
      */
     private void officialMenuImage(PluginEvent event, User user, String pluginFilter) {
-        var accessible = commands.listAccessible(user == null ? null : user.getId());
+        var accessible = menuCommands(user == null ? null : user.getId());
         String filter = effectiveMenuFilter(accessible, pluginFilter);
         var commandList = filterCommands(accessible, filter);
         AtomicBoolean fallbackStarted = new AtomicBoolean();
@@ -438,6 +483,31 @@ public class MilkyPluginEventDispatcher {
             }
             return code.equalsIgnoreCase(pluginFilter) || runtime.displayName(code).equalsIgnoreCase(pluginFilter);
         }).toList();
+    }
+
+    /**
+     * 菜单不是命令注册表的裸拷贝：QQ 机器人自己的快捷词也必须能从菜单直接点出，
+     * 同时隐藏 QQ 后台默认的举报/禁言类群管理命令。真正的命令执行仍由各自插件负责。
+     */
+    private List<online.yudream.base.plugin.spi.system.command.PluginCommandInfo> menuCommands(Long userId) {
+        List<online.yudream.base.plugin.spi.system.command.PluginCommandInfo> result =
+                new java.util.ArrayList<>(commands.listAccessible(userId));
+        List<online.yudream.base.plugin.spi.system.command.PluginCommandInfo> qqShortcuts = List.of(
+                new online.yudream.base.plugin.spi.system.command.PluginCommandInfo("qqrobot", "qqrobot.bind", "绑定", "绑定游戏账号", "", "获取游戏账号绑定验证码", true),
+                new online.yudream.base.plugin.spi.system.command.PluginCommandInfo("qqrobot", "qqrobot.unbind", "解绑", "解除游戏绑定", "", "解除当前 QQ 与游戏账号的绑定", true),
+                new online.yudream.base.plugin.spi.system.command.PluginCommandInfo("qqrobot", "qqrobot.inventory", "背包", "查看背包", "", "渲染当前绑定玩家的背包", true),
+                new online.yudream.base.plugin.spi.system.command.PluginCommandInfo("qqrobot", "qqrobot.ender-chest", "末影箱", "查看末影箱", "", "渲染当前绑定玩家的末影箱", true),
+                new online.yudream.base.plugin.spi.system.command.PluginCommandInfo("qqrobot", "qqrobot.online", "在线", "在线列表", "", "查看服务器在线状态", true),
+                new online.yudream.base.plugin.spi.system.command.PluginCommandInfo("qqrobot", "qqrobot.player", "查询", "玩家信息", "", "查看玩家信息卡片", true),
+                new online.yudream.base.plugin.spi.system.command.PluginCommandInfo("qqrobot", "qqrobot.registration", "注册", "注册审核", "", "查询注册审核状态", true));
+        for (var shortcut : qqShortcuts) {
+            if (result.stream().noneMatch(command -> command.command().equalsIgnoreCase(shortcut.command()))) {
+                result.add(shortcut);
+            }
+        }
+        return result.stream()
+                .filter(command -> command.command() == null || !HIDDEN_MENU_COMMANDS.contains(command.command().trim()))
+                .toList();
     }
 
     private String nickname(User user) {
@@ -675,6 +745,11 @@ public class MilkyPluginEventDispatcher {
                 .anyMatch(command -> commandName.equalsIgnoreCase(command.command()) && !command.allowAnonymous());
     }
 
+    private boolean isRegisteredCommand(String commandName) {
+        return commandName != null && runtime.commands().stream()
+                .anyMatch(command -> commandName.equalsIgnoreCase(command.command()));
+    }
+
     /**
      * 未绑定用户使用需要绑定的指令时，给出明确提示而非静默忽略。
      */
@@ -744,6 +819,10 @@ public class MilkyPluginEventDispatcher {
     }
 
     static Parsed parseCommand(String value) {
+        return parseCommand(value, false);
+    }
+
+    static Parsed parseCommand(String value, boolean allowUnprefixed) {
         if (value == null) {
             return null;
         }
@@ -754,10 +833,12 @@ public class MilkyPluginEventDispatcher {
         if (isMenuAlias(source)) {
             return new Parsed(source, List.of());
         }
-        if (!source.startsWith("/") && !source.startsWith("!")) {
+        if (!allowUnprefixed && !source.startsWith("/") && !source.startsWith("!")) {
             return null;
         }
-        String[] parts = source.substring(1).trim().split("\\s+");
+        String commandText = source.startsWith("/") || source.startsWith("!")
+                ? source.substring(1).trim() : source;
+        String[] parts = commandText.split("\\s+");
         return parts.length == 0 || parts[0].isBlank() ? null : new Parsed(parts[0], Arrays.stream(parts).skip(1).toList());
     }
 
@@ -821,6 +902,26 @@ public class MilkyPluginEventDispatcher {
         if (messageId != null && !String.valueOf(messageId).isBlank()) {
             referrer.putIfAbsent("message_id", String.valueOf(messageId));
             referrer.putIfAbsent("msg_id", String.valueOf(messageId));
+        }
+    }
+
+    private static void addMessagingIdentityReferrer(Map<String, Object> referrer,
+                                                      MilkyConnection connection,
+                                                      String scene,
+                                                      String groupOpenid) {
+        if (referrer == null) {
+            return;
+        }
+        String protocol = connection == null ? "milky" : connection.protocolCode();
+        referrer.putIfAbsent("protocol", protocol);
+        if (connection != null && connection.getAppId() != null && !connection.getAppId().isBlank()) {
+            referrer.putIfAbsent("appId", connection.getAppId());
+        }
+        boolean group = online.yudream.base.domain.system.user.service.MessagingIdentityClassifier.groupScene(scene);
+        referrer.putIfAbsent("identityType", "official".equalsIgnoreCase(protocol)
+                ? (group ? "member_openid" : "user_openid") : "qq");
+        if (groupOpenid != null && !groupOpenid.isBlank()) {
+            referrer.putIfAbsent("groupOpenid", groupOpenid);
         }
     }
 

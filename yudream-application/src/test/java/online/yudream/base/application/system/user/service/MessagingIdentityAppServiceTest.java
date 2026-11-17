@@ -36,6 +36,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MessagingIdentityAppServiceTest {
 
     @Test
+    void appScopedLookupNeverFallsBackToAnotherAppOrNumericQq() {
+        InMemoryUsers users = new InMemoryUsers(user(9L, "10086"));
+        InMemoryIdentities identities = new InMemoryIdentities();
+        identities.save(MessagingIdentity.bind(9L, MilkyConnectionProtocol.OFFICIAL, 8L, "app-a",
+                MessagingIdentityType.USER_OPENID, "same-openid", null));
+        MessagingIdentityAppService service = service(identities, users);
+        assertTrue(service.findUserByRawIdentity("same-openid", "app-b").isEmpty());
+        assertTrue(service.findUserByRawIdentity("10086", "app-b").isEmpty());
+        assertEquals(9L, service.findUserByRawIdentity("same-openid", "app-a").orElseThrow().getId());
+    }
+
+    @Test
     void milkyBindWritesQqAndIdentityRow() {
         InMemoryUsers users = new InMemoryUsers(user(9L, null));
         InMemoryIdentities identities = new InMemoryIdentities();

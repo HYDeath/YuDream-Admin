@@ -74,15 +74,11 @@ public class MessagingIdentityAppService {
         }
         List<MessagingIdentity> identities = identityRepo.findByIdentity(identity.trim());
         if (identities.isEmpty()) {
-            return userRepo.findByQQ(identity.trim());
+            return StringUtils.hasText(appId) ? Optional.empty() : userRepo.findByQQ(identity.trim());
         }
         if (StringUtils.hasText(appId)) {
-            List<MessagingIdentity> scoped = identities.stream()
-                    .filter(item -> !StringUtils.hasText(item.getAppId()) || appId.trim().equals(item.getAppId()))
-                    .toList();
-            if (!scoped.isEmpty()) {
-                identities = scoped;
-            }
+            identities = identities.stream().filter(item -> appId.trim().equals(item.getAppId())).toList();
+            if (identities.isEmpty()) return Optional.empty();
         }
         Long userId = identities.getFirst().getUserId();
         boolean uniqueUser = identities.stream().allMatch(item -> userId.equals(item.getUserId()));

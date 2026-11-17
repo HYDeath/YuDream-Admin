@@ -85,7 +85,7 @@ public class ChatRunAppService {
         cmd.setModePrompt(modePrompt(mode) + (runnable ? RUN_PROMPT : ""));
         // 通用对话中用户勾选的工具模块（网页、知识库、MCP 服务…）：按调用者权限与模块开关装配，执行时再复核
         if (cmd.getScopeType() == ChatScopeType.GENERAL && cmd.getToolModules() != null && !cmd.getToolModules().isEmpty()) {
-            scoped.addAll(toolModules.chatModuleTools(cmd.getToolModules(), cmd.getPermissionCodes()));
+            scoped.addAll(toolModules.chatModuleTools(cmd.getToolModules(), cmd.getPermissionCodes(), userId));
         }
         // CMS 画布 agent：客户端工具在浏览器 GrapesJS 上真实执行，结果经本次运行的前端工具通道回流。
         if ("cms-canvas".equals(agentCode(cmd))) {

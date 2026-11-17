@@ -17,6 +17,11 @@ public interface AgentPluginToolGateway {
     /** 按工具名解析为可执行的 AiAgentTool（执行时按插件触发上下文做权限与触发校验）；不存在返回 null。 */
     AiAgentTool pluginTool(String toolCode);
 
+    /** 按官网会话身份绑定只读工具；不得要求重复登录或授予写权限。userId 为空时仅用于目录展示。 */
+    default List<AiAgentTool> assistantTools(Long userId, List<String> permissionCodes) {
+        return List.of();
+    }
+
     /** 工具名 → 模块编码（plugin:&lt;pluginCode&gt;），供工具模块分组与开关使用。 */
     default Map<String, String> pluginToolModules() {
         return Map.of();

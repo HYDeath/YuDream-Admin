@@ -501,7 +501,7 @@ public class AiToolModuleAppService {
 
     // ------------------------------------------------------------------ 对话中按需选择的工具
 
-    /** 对话可选的系统模块：需要页面或插件上下文的模块（界面、工作区、画布、插件、Python）不在此列 */
+    /** 对话可选的系统模块；插件只读查询由官网会话身份单独绑定，界面、画布、Python 不在此列 */
     private static final Set<String> CHAT_SELECTABLE_PLATFORM_MODULES = Set.of(
             AiToolModules.MODULE_WEB, AiToolModules.MODULE_WIKI, AiToolModules.MODULE_GENERAL);
 
@@ -520,9 +520,9 @@ public class AiToolModuleAppService {
         byModule.forEach((code, tools) -> {
             AiToolModules.ModuleMeta meta = servers.containsKey(code)
                     ? AiToolModules.mcpModule(servers.get(code).getCode(), servers.get(code).getName(), servers.get(code).getDescription(), false)
-                    : AiToolModules.platformModule(code);
+                    : moduleMeta(code);
             options.add(new online.yudream.base.application.platform.ai.dto.ChatToolOptionDTO(code, meta.name(), meta.description(), meta.icon(),
-                    AiToolModules.mcpModuleCode(code) ? "mcp" : "system",
+                    AiToolModules.mcpModuleCode(code) ? "mcp" : code.startsWith(AiToolModules.PLUGIN_PREFIX) ? "plugin" : "system",
                     tools.stream().map(tool -> displayName(tool.descriptor())).toList()));
         });
         return options;
@@ -530,17 +530,25 @@ public class AiToolModuleAppService {
 
     /** 所选模块中调用者有权使用的工具（执行时仍按权限快照与模块开关复核） */
     public List<AiAgentTool> chatModuleTools(java.util.Collection<String> moduleCodes, java.util.Collection<String> permissionCodes) {
+        return chatModuleTools(moduleCodes, permissionCodes, null);
+    }
+
+    public List<AiAgentTool> chatModuleTools(java.util.Collection<String> moduleCodes, java.util.Collection<String> permissionCodes, Long userId) {
         if (moduleCodes == null || moduleCodes.isEmpty() || capabilityAppService != null && !capabilityAppService.enabled("agent") || !systemToolsEnabled()) {
             return List.of();
         }
         Set<String> wanted = Set.copyOf(moduleCodes);
-        return chatToolsByModule(permissionCodes).entrySet().stream()
+        return chatToolsByModule(permissionCodes, userId).entrySet().stream()
                 .filter(entry -> wanted.contains(entry.getKey()))
                 .flatMap(entry -> entry.getValue().stream())
                 .toList();
     }
 
     private Map<String, List<AiAgentTool>> chatToolsByModule(java.util.Collection<String> permissionCodes) {
+        return chatToolsByModule(permissionCodes, null);
+    }
+
+    private Map<String, List<AiAgentTool>> chatToolsByModule(java.util.Collection<String> permissionCodes, Long userId) {
         Set<String> granted = permissionCodes == null ? Set.of() : Set.copyOf(permissionCodes);
         AiToolSettings settings = settings();
         Map<String, List<AiAgentTool>> byModule = new LinkedHashMap<>();
@@ -549,7 +557,9 @@ public class AiToolModuleAppService {
                 return;
             }
             String module = moduleCodeOf(tool);
-            boolean selectable = CHAT_SELECTABLE_PLATFORM_MODULES.contains(module) || AiToolModules.mcpModuleCode(module);
+            boolean selectable = CHAT_SELECTABLE_PLATFORM_MODULES.contains(module) || AiToolModules.mcpModuleCode(module)
+                    || (module.startsWith(AiToolModules.PLUGIN_PREFIX)
+                    && tool.risk() == AgentToolRisk.READ && !tool.requiresConfirmation());
             String permission = tool.descriptor().permissionCode();
             boolean permitted = permission == null || permission.isBlank() || granted.contains("*") || granted.contains(permission);
             if (selectable && permitted && settings.isModuleEnabled(module)) {
@@ -558,6 +568,9 @@ public class AiToolModuleAppService {
         };
         for (AiAgentTool tool : systemTools) {
             add.accept(tool);
+        }
+        for (AgentPluginToolGateway gateway : pluginToolGateways) {
+            gateway.assistantTools(userId, List.copyOf(granted)).forEach(add);
         }
         McpAgentToolProvider provider = mcpTools == null ? null : mcpTools.getIfAvailable();
         if (provider != null) {

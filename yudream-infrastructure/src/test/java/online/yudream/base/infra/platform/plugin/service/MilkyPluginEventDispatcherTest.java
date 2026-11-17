@@ -125,6 +125,17 @@ class MilkyPluginEventDispatcherTest {
     }
 
     @Test
+    void officialDirectedMessagesAcceptUnprefixedPluginCommands() {
+        MilkyPluginEventDispatcher.Parsed command =
+                MilkyPluginEventDispatcher.parseCommand("签到 今天", true);
+
+        assertNotNull(command);
+        assertEquals("签到", command.name());
+        assertEquals(List.of("今天"), command.arguments());
+        assertNull(MilkyPluginEventDispatcher.parseCommand("签到 今天"));
+    }
+
+    @Test
     void stripsOfficialBotMentionsBeforeParsingCommands() {
         assertEquals("菜单", MilkyPluginEventDispatcher.parseCommand("<@!bot-open> 菜单").name());
         assertEquals("签到", MilkyPluginEventDispatcher.parseCommand("<@123> /签到 extra").name());
@@ -174,6 +185,117 @@ class MilkyPluginEventDispatcherTest {
         assertEquals("group", referrer.get("message_scene"));
         assertEquals("msg-1", referrer.get("msg_id"));
         assertEquals("i-1", referrer.get("interaction_id"));
+    }
+
+    @Test
+    void dispatchesMemberLeaveForTheTargetMemberRatherThanTheOperator() {
+        RecordingRuntime runtime = new RecordingRuntime();
+        MilkyPluginEventDispatcher dispatcher = leaveDispatcher(runtime, null);
+        Map<String, Object> data = Map.of(
+                "group_id", 9007199254740993L, "user_id", 3816679582L,
+                "sender_id", 123456789L, "operator_id", 123456789L,
+                "notification_seq", "leave-1");
+
+        dispatcher.dispatch(new online.yudream.base.domain.platform.milky.event.MilkyEventPublished(7L,
+                new online.yudream.base.domain.platform.milky.model.MilkyModels.Event(
+                        42L, "bot-1", "group_member_decrease", data)));
+
+        assertEquals(1, runtime.events.size());
+        var event = runtime.events.getFirst();
+        assertEquals("group_member_decrease", event.type());
+        assertEquals("3816679582", event.userId());
+        assertEquals("9007199254740993", event.channelId());
+        assertEquals("7", event.connectionId());
+        assertEquals("bot-1", event.selfId());
+        assertEquals("leave-1", event.messageId());
+        assertEquals(data, event.nativeData());
+        assertEquals("qq", event.referrer().get("identityType"));
+        assertNull(event.command());
+    }
+
+    @Test
+    void dispatchesNormalizedOfficialMemberLeaveWithItsIdentityScope() throws Exception {
+        var official = online.yudream.base.domain.platform.milky.aggregate.MilkyConnection.create(
+                "官方", "official", null, null, "app-1", "secret", false, null, "base64", null);
+        var normalized = online.yudream.base.infra.platform.milky.official.OfficialQqBotEventNormalizer.normalize(
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                        {"t":"GROUP_MEMBER_REMOVE","d":{"group_openid":"group-open",
+                         "member_openid":"member-left","op_member_openid":"admin-open"}}
+                        """), null, 9L);
+        RecordingRuntime runtime = new RecordingRuntime();
+        var dispatcher = leaveDispatcher(runtime, official);
+
+        dispatcher.dispatch(new online.yudream.base.domain.platform.milky.event.MilkyEventPublished(9L, normalized));
+
+        var event = runtime.events.getFirst();
+        assertEquals("member-left", event.userId());
+        assertEquals("group-open", event.channelId());
+        assertEquals("official", event.referrer().get("protocol"));
+        assertEquals("member_openid", event.referrer().get("identityType"));
+        assertEquals("app-1", event.referrer().get("appId"));
+        assertEquals("group-open", event.referrer().get("groupOpenid"));
+        assertEquals(normalized.data(), event.nativeData());
+    }
+
+    @Test
+    void ignoresIncompleteLeaveEventsAndUnrelatedNativeEvents() {
+        RecordingRuntime runtime = new RecordingRuntime();
+        var dispatcher = leaveDispatcher(runtime, null);
+        for (Map<String, Object> data : List.of(
+                Map.<String, Object>of("group_id", "g", "operator_id", "admin", "sender_id", "admin"),
+                Map.<String, Object>of("user_id", "u"),
+                Map.<String, Object>of("group_id", " ", "user_id", "u"))) {
+            dispatcher.dispatch(new online.yudream.base.domain.platform.milky.event.MilkyEventPublished(1L,
+                    new online.yudream.base.domain.platform.milky.model.MilkyModels.Event(
+                            1L, "bot", "group_member_decrease", data)));
+        }
+        dispatcher.dispatch(new online.yudream.base.domain.platform.milky.event.MilkyEventPublished(1L,
+                new online.yudream.base.domain.platform.milky.model.MilkyModels.Event(
+                        1L, "bot", "group_member_decrease", Map.of("group_id", "g", "user_id", "bot"))));
+        dispatcher.dispatch(new online.yudream.base.domain.platform.milky.event.MilkyEventPublished(1L,
+                new online.yudream.base.domain.platform.milky.model.MilkyModels.Event(
+                        1L, "bot", "group_reaction", Map.of("group_id", "g", "user_id", "u"))));
+        assertTrue(runtime.events.isEmpty());
+    }
+
+    @Test
+    void forwardsActualNewMemberForPerGroupWelcome() {
+        RecordingRuntime runtime = new RecordingRuntime();
+        var dispatcher = leaveDispatcher(runtime, null);
+        dispatcher.dispatch(new online.yudream.base.domain.platform.milky.event.MilkyEventPublished(7L,
+                new online.yudream.base.domain.platform.milky.model.MilkyModels.Event(42L, "bot", "group_member_increase",
+                        Map.of("group_id", "group", "user_id", "new-member", "operator_id", "admin"))));
+        var event = runtime.events.getFirst();
+        assertEquals("group_member_increase", event.type());
+        assertEquals("new-member", event.userId());
+        assertEquals("group", event.channelId());
+    }
+
+    private static MilkyPluginEventDispatcher leaveDispatcher(RecordingRuntime runtime,
+            online.yudream.base.domain.platform.milky.aggregate.MilkyConnection connection) {
+        var repo = (online.yudream.base.domain.platform.milky.repo.MilkyConnectionRepo)
+                java.lang.reflect.Proxy.newProxyInstance(MilkyPluginEventDispatcherTest.class.getClassLoader(),
+                        new Class<?>[]{online.yudream.base.domain.platform.milky.repo.MilkyConnectionRepo.class},
+                        (proxy, method, args) -> {
+                            if ("findById".equals(method.getName())) return java.util.Optional.ofNullable(connection);
+                            throw new UnsupportedOperationException(method.getName());
+                        });
+        return new MilkyPluginEventDispatcher(runtime, null, null, null, null, null, repo,
+                null, null, null, null, null);
+    }
+
+    private static final class RecordingRuntime extends JarPluginRuntimeGateway {
+        private final java.util.List<online.yudream.base.plugin.spi.system.messaging.PluginEvent> events =
+                new java.util.ArrayList<>();
+
+        private RecordingRuntime() {
+            super(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        }
+
+        @Override
+        public void publishMessagingEvent(online.yudream.base.plugin.spi.system.messaging.PluginEvent event) {
+            events.add(event);
+        }
     }
 
     @Test
