@@ -20,6 +20,7 @@
 | 权限动作词表 | `docs/dev/permission-codes.md` + `yudream-frontend/.../src/utils/permission-catalog.ts` | 插件仓 AGENTS/docs 对应节 + 各插件权限注册 | 主仓 → 插件仓 |
 | 插件系统契约细则 | `docs/plugin-system/specification.md` | 插件仓 `docs/dev/plugin-development.md` 引用并遵守 | 主仓 → 插件仓 |
 | 插件工程规范 | `docs/dev/plugin-system.md` | 插件仓 `docs/dev/plugin-development.md` | 主仓 → 插件仓（插件仓可补插件侧操作细则） |
+| 一级菜单分类收敛与存量迁移 | `docs/dev/menu-category-migration.md`（分类权威表、下线编码别名、`rebindRetiredCategoryParents` 兜底与 MongoDB 核对） | 插件仓 `docs/dev/plugin-development.md` 菜单节引用结论与下线编码列表 | 主仓 → 插件仓 |
 | 契约发布流程 | `docs/dev/contract-release.md` | 插件仓发布/同步节 | 主仓 → 插件仓 |
 | 宿主版本与发布 tag 规范 | `docs/dev/release-versioning.md` | 插件仓 `docs/dev/conventions.md` 版本节与 AGENTS.md 引用 | 主仓 → 插件仓 |
 | 后端分层硬规则 | `docs/dev/backend-architecture.md` | 插件仓后端规范节（插件内同套 DDD） | 主仓 → 插件仓 |

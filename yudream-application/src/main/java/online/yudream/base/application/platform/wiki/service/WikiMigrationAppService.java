@@ -158,7 +158,7 @@ public class WikiMigrationAppService {
     }
 
     /** 归档导入节点数与父链深度上限：畸形归档以业务异常拒绝，而非栈溢出。 */
-    private static final int MAX_IMPORT_NODES = 5000;
+    private static final int MAX_IMPORT_NODES = WikiNodePaths.MAX_IMPORT_NODES;
     private static final int MAX_PARENT_CHAIN_DEPTH = WikiNodePaths.MAX_PARENT_CHAIN_DEPTH;
 
     private Long importNode(String oldId, Map<String, JsonNode> nodesById, Map<String, Long> importedIds,

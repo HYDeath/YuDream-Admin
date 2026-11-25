@@ -70,4 +70,22 @@ class SeoHeadInjectorTest {
     void keepsOriginalTemplateForNullMeta() {
         assertEquals(TEMPLATE, SeoHeadInjector.inject(TEMPLATE, null, null));
     }
+
+    @Test
+    void fragmentReturnsHeadOnlyBlock() {
+        String block = SeoHeadInjector.fragment(
+                new SeoMeta("物品图鉴 - 站点", "浏览物品与合成配方", null, false),
+                "https://example.com/platform/plugins/mc-wiki/catalog/items");
+
+        assertTrue(block.startsWith("<title>物品图鉴 - 站点</title>"));
+        assertTrue(block.contains("<meta name=\"robots\" content=\"index,follow,max-image-preview:large\"/>"));
+        assertTrue(block.contains("<link rel=\"canonical\" href=\"https://example.com/platform/plugins/mc-wiki/catalog/items\"/>"));
+        assertFalse(block.contains("<head>"));
+        assertFalse(block.contains("<html"));
+    }
+
+    @Test
+    void fragmentIsEmptyForNullMeta() {
+        assertEquals("", SeoHeadInjector.fragment(null, null));
+    }
 }

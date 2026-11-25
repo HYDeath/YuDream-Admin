@@ -83,7 +83,7 @@ public class PluginYamlDescriptorReader {
 
     private PluginMenuCategory menuCategory(Object category) {
         if (category == null) {
-            throw new BizException("plugin.yml 的 menu.category 必须声明语义分类（mc/social/content/campus/client/trade/tools/play/todo）");
+            throw new BizException("plugin.yml 的 menu.category 必须声明语义分类（mc/content/social/exam/client/trade/tools）");
         }
         if (category instanceof String code) {
             return PluginMenuCategory.named(code);
@@ -91,7 +91,9 @@ public class PluginYamlDescriptorReader {
         if (!(category instanceof Map<?, ?> values)) {
             throw new BizException("plugin.yml 的 menu.category 必须是分类编码或 YAML 对象");
         }
-        String code = requiredFieldValue(values, "plugin.yml 的 menu.category", "code");
+        // 对象形式同样要收敛：已下线编码归一到后继分类，避免自定义写法重建已下线的一级入口。
+        String code = PluginMenuCategory.canonicalCode(
+                requiredFieldValue(values, "plugin.yml 的 menu.category", "code"));
         PluginMenuCategory defaults = PluginMenuCategory.builtIn(code);
         String name = value(values, "name");
         String icon = value(values, "icon");

@@ -330,6 +330,12 @@ watch(() => store.spaceId.value, load)
                 <YdIcon name="morph:playlist-plus" /> 勾选收录编辑器文档
               </YdButton>
             </div>
+            <div class="src-field">
+              <span><YdIcon name="morph:folder-input" /> 旧站点迁移</span>
+              <YdButton variant="outline" @click="store.openPanel('import')">
+                <YdIcon name="morph:folder-input" /> 导入 .md 目录
+              </YdButton>
+            </div>
           </div>
           <div class="src-import__row src-import__row--urls">
             <label class="src-field src-field--urls">

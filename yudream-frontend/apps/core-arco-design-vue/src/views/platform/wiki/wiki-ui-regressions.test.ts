@@ -365,3 +365,37 @@ test('comment review mode is a per-space setting: manual by default, AI opt-in w
   assert.match(comments, /wikiAiVerdictLabel\(row\.original\.aiVerdict\)/)
   assert.match(comments, /aiNote/)
 })
+
+test('markdown import is a preview-then-execute flow under the content area', () => {
+  const panel = wikiFile('components/WikiMarkdownImportPanel.vue')
+  const area = wikiFile('components/WikiManageArea.vue')
+  const api = wikiFile('../../../api/modules/platform-wiki.ts')
+
+  // 入口挂在「内容」区域，与资料库并列；分区 key 已注册，深链 ?panel=import 可用
+  assert.deepEqual(wikiManageAreaPanels('content').map(item => item.key), ['sources', 'import', 'ingest', 'generated'])
+  assert.equal(wikiManageAreaOf('import').key, 'content')
+  assert.match(area, /import: WikiMarkdownImportPanel/)
+
+  // 必须先预演再执行：执行按钮在拿到 dry-run 报告之前禁用，避免「导进去了但不知道导了什么」
+  assert.match(panel, /:disabled="!hasSource \|\| !report\?\.dryRun \|\| previewing"/)
+  assert.match(panel, /先预演确认结果，再执行导入/)
+  // 预演与执行共用同一套选项（父目录 / 发布 / 附件 / 编码），否则预览和结果会对不上
+  assert.match(panel, /function options\(dryRun: boolean\)/)
+  assert.match(panel, /dryRun,\n\s*publish: publishAfterImport\.value/)
+
+  // 报告要能看出哪些页是标题回退的、哪些没发布、哪些语法没转换
+  assert.match(panel, /report\.titleFallbackCount/)
+  assert.match(panel, /report\.unpublishedCount/)
+  assert.match(panel, /report\.unconverted|unconverted\.length/)
+  assert.match(panel, /report\.publishFailures|failedPublish\.length/)
+  // 批量写入后目录树是陈旧的：必须重拉
+  assert.match(panel, /await store\.reloadTree\(\)/)
+  // 单批发布上限是同步建索引的硬约束，界面要提前讲清楚
+  assert.match(panel, /单批超过 100 页会自动降级/)
+
+  // 接口契约：zip 上传与 JSON 两个入口，都带超时 0（整包解析 + 逐页建节点远超默认超时）
+  assert.match(api, /api\/platform\/wiki\/spaces\/\$\{spaceId\}\/import\/markdown\/archive\?/)
+  assert.match(api, /api\/platform\/wiki\/spaces\/\$\{spaceId\}\/import\/markdown\`/)
+  // 整包解析 + 逐页建节点远超默认超时，两个入口都必须显式放开
+  assert.equal((api.match(/timeout: 0/g) || []).length >= 2, true)
+})

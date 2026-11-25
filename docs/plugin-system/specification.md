@@ -339,7 +339,7 @@ CSS 作用域约定：
 业务分类与一级导航：
 
 - 默认按插件最主要的业务大类注册菜单，如 MC、待办、社交；一级大图标只展示共享 `CATEGORY` 分类，插件模块、功能目录和页面归入分类下。同类插件共用一级入口，不为每个模块或功能新增一级图标。
-- 新插件在根 `plugin.yml` 声明 `menu` 块，并**必须**声明语义分类（`mode` 默认 `CATEGORY`）：不提供「其他」兜底，`menu` 块缺少 `category` 会在插件加载前被拒绝。内置分类：`mc`（MC）、`social`（社交）、`play`（娱乐）、`todo`（待办）、`content`（内容）、`campus`（校园）、`client`（客户端）、`trade`（交易）、`tools`（工具）；也支持自定义稳定字符串或 `{code,name,icon,sort}` 对象。分类编码使用小写字母开头的字母、数字、连字符。
+- 新插件在根 `plugin.yml` 声明 `menu` 块，并**必须**声明语义分类（`mode` 默认 `CATEGORY`）：不提供「其他」兜底，`menu` 块缺少 `category` 会在插件加载前被拒绝。内置分类（一级入口固定 7 个，按 `sort` 降序）：`mc`（MC，100）、`social`（社交，90）、`content`（内容，80）、`exam`（题库，70）、`client`（客户端，60）、`trade`（交易，50）、`tools`（工具，40）；也支持自定义稳定字符串或 `{code,name,icon,sort}` 对象。分类编码使用小写字母开头的字母、数字、连字符。**已下线分类**：`campus`、`appearance`、`play`、`todo`（插件自定义的 `office` 同理）；旧清单仍可声明这些编码，宿主按别名落到后继分类（`appearance`→`content`，`campus`→`social`，`play`→`mc`，`todo`/`office`→`tools`），不会重建一级入口，新插件不得再使用。
 - **一级菜单名称（分类名、宿主种子根节点名，以及声明 `INDEPENDENT` 的独立一级模块名）最多 5 个字**：一级图标栏标签区只容纳 5 个汉字，分类名与独立入口名在 manifest 解析和菜单投影时校验，超长直接失败。二级及以下名称由子侧栏承载，不受此限。
 
 ```yaml

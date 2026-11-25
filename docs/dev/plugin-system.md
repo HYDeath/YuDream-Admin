@@ -41,8 +41,10 @@
 
 ## 4. 菜单：业务大类分类制
 
-- 新插件在 `plugin.yml` 声明 `menu.category`（`mc`/`todo`/`social`/`other` 或自定义 `{code,name,icon,sort}`），`menu.mode` 默认 `CATEGORY`：同类共用宿主拥有的 `plugin-category:{code}` 一级大图标分类（无路由/权限、不随单插件停用），插件模块和功能放分类下，**禁止**每注册一个功能新增一级入口。显式 `parentCode` 优先；`INDEPENDENT` 仅明确个例；缺 `menu` 块或 `LEGACY` 保留旧模式。
-- 已持久化及管理员调整过的菜单不自动搬移或覆盖；菜单管理新建根节点默认分类，类型仍可显式选择。前端分类生成必须兼容有 path 的旧根 MENU/LINK，转换菜单/路由时不得丢根菜单与外链。
+- 新插件在 `plugin.yml` 声明 `menu.category`（内置 `mc`/`content`/`social`/`exam`/`client`/`trade`/`tools`，或自定义 `{code,name,icon,sort}`），`menu.mode` 默认 `CATEGORY`：同类共用宿主拥有的 `plugin-category:{code}` 一级大图标分类（无路由/权限、不随单插件停用），插件模块和功能放分类下，**禁止**每注册一个功能新增一级入口。显式 `parentCode` 优先；`INDEPENDENT` 仅明确个例；缺 `menu` 块或 `LEGACY` 保留旧模式。
+- **一级入口固定 7 个**，`sort` 降序为 MC(100)、社交(90)、内容(80)、题库(70)、客户端(60)、交易(50)、工具(40)，宿主模块固定最末。已下线分类：`campus`（原 70）、`appearance`（原 110）、`play`（原 40）、`todo`（原 30）以及插件自定义的 `office`。旧清单仍声明这些编码时按别名落到后继分类（`appearance`→`content`，`campus`→`social`，`play`→`mc`，`todo`/`office`→`tools`），不会复活一级入口；编码本身保留可解析，存量 `sysMenu` 与历史清单不报错。
+- 存量菜单的分类迁移由 `PluginMenuProjectionService.rebindRetiredCategoryParents` 兜底：**仅当**当前父级 `plugin-category:{已下线编码}` 且插件声明了分类时才改写到目标分类，管理员手工整理的父级不动；重复执行幂等（改完后父级不再属于下线集合）。它在启用/升级/启动恢复时先于 `MISSING_ONLY` 的提前返回执行，因此已初始化插件也会被搬走。旧分类记录保留不删，无可见子节点即不进运行导航。运维手工核对方式见 `docs/dev/menu-category-migration.md`。
+- 已持久化及管理员调整过的菜单不自动搬移或覆盖（唯一例外是上一条的已下线分类收敛）；菜单管理新建根节点默认分类，类型仍可显式选择。前端分类生成必须兼容有 path 的旧根 MENU/LINK，转换菜单/路由时不得丢根菜单与外链。
 - 插件菜单声明只用于首次初始化与 `MISSING_ONLY` 补缺失：首初始化以插件记录持久化标记判断，**不能**用当前菜单是否存在猜测；已有菜单/权限零写入；create-missing 撞并发唯一键后按 code 重读收敛。
 - `PluginFrontend.parentCode` 指向共享父菜单时不创建消费插件自己的模块目录，路由直接挂该父级。启用只恢复 exact pluginCode 记录，停用/卸载/删除只隐藏 exact pluginCode 记录，**禁止**递归影响子菜单；隐藏持久化失败必须向调用方报错。
 - 系统菜单和插件菜单可互为父级，生命周期只看节点自身 pluginCode。无显式权限的 CATEGORY/LAYOUT 是结构节点，随有权限的子路由进路由树，但显式父权限仍生效。插件专用排序接口/UI **禁止**作为第二套菜单配置源。

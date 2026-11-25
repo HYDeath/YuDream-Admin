@@ -169,6 +169,32 @@ class PluginMenuCategoryProjectionTest {
         assertEquals(declaration.menuPolicy(), PluginFrontendModuleInfo.onlyPublicRoutes(declaration).menuPolicy());
     }
 
+    @Test
+    void aMenuLeftInARetiredCategoryIsReboundOnceToItsDeclaredCategory() {
+        // 存量数据：插件仍挂在已下线的校园分类下（投影只创建、不改写，模拟迁移前的库）。
+        Menu staleCategory = Menu.builder()
+                .code("plugin-category:campus").name("校园").type(MenuNodeType.CATEGORY)
+                .module("校园").icon("morph:graduation-cap").sort(70).visible(true)
+                .status(MenuStatus.ACTIVE).source(MenuSource.SYSTEM).build();
+        repo.save(staleCategory);
+        Menu moduleMenu = Menu.builder()
+                .code("plugin:quiz:module:admin").name("题库").type(MenuNodeType.CATEGORY)
+                .parentCode("plugin-category:campus").module("admin").sort(0).visible(true)
+                .status(MenuStatus.ACTIVE).source(MenuSource.PLUGIN).pluginCode("quiz")
+                .pluginModuleName("admin").pluginRegistrationKey("module:admin").runtimeAvailable(true).build();
+        repo.save(moduleMenu);
+
+        List<PluginFrontendModuleInfo> modules =
+                List.of(module("quiz", List.of(route("quiz", false))).withMenuPolicy(categorized("exam")));
+
+        assertEquals(1, service.rebindRetiredCategoryParents("quiz", modules));
+        assertEquals("plugin-category:exam", moduleMenu("quiz").getParentCode());
+        assertEquals("题库", menu("plugin-category:exam").getName());
+        // 重复执行不再改写（幂等），旧分类记录保留可解析但不再有可见子节点。
+        assertEquals(0, service.rebindRetiredCategoryParents("quiz", modules));
+        assertEquals("plugin-category:exam", moduleMenu("quiz").getParentCode());
+    }
+
     private void project(String code, PluginMenuPolicy policy) {
         service.project(code, List.of(module(code, List.of(route(code, false))).withMenuPolicy(policy)));
     }

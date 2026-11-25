@@ -242,7 +242,7 @@ export interface WikiManageAreaMeta {
 
 export const wikiManageAreas: WikiManageAreaMeta[] = [
   { key: 'overview', label: '概览', icon: 'morph:layout-dashboard', panels: ['overview'] },
-  { key: 'content', label: '内容', icon: 'morph:layers', panels: ['sources', 'ingest', 'generated'] },
+  { key: 'content', label: '内容', icon: 'morph:layers', panels: ['sources', 'import', 'ingest', 'generated'] },
   { key: 'quality', label: '质量', icon: 'morph:shield-check', panels: ['review', 'lint', 'research'] },
   { key: 'insights', label: '洞察', icon: 'morph:radar', panels: ['search', 'graph'] },
   { key: 'collaboration', label: '协作', icon: 'morph:users', panels: ['members', 'comments'] },
@@ -261,6 +261,7 @@ export function wikiManageAreaPanels(areaKey: string): WikiManagePanelMeta[] {
 export const wikiManagePanels: WikiManagePanelMeta[] = [
   { key: 'overview', label: '概览', icon: 'morph:layout-dashboard' },
   { key: 'sources', label: '资料库', icon: 'morph:database' },
+  { key: 'import', label: 'Markdown 导入', icon: 'morph:folder-input' },
   { key: 'ingest', label: '摄入队列', icon: 'morph:layers' },
   { key: 'generated', label: '生成内容', icon: 'morph:sparkles' },
   { key: 'review', label: '审核', icon: 'morph:list-checks' },

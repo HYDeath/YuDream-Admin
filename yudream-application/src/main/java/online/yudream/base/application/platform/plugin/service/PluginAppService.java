@@ -1483,6 +1483,12 @@ public class PluginAppService {
                 .filter(frontendModule -> code.equals(frontendModule.pluginCode()))
                 .toList();
         pluginMenuProjectionService.restoreAvailable(code);
+        // 分类收敛兜底：投影只创建缺失记录，存量模块菜单不会自动改父级。
+        // MISSING_ONLY 下已初始化插件会直接返回，因此重绑必须早于该提前返回，且自身幂等。
+        int reboundParents = pluginMenuProjectionService.rebindRetiredCategoryParents(code, modules);
+        if (reboundParents > 0) {
+            log.info("Rebound {} plugin menus from retired categories for {}", reboundParents, code);
+        }
         if (module.menusInitialized() && menuSeedSyncMode != SeedSyncMode.MISSING_ONLY) {
             return module;
         }

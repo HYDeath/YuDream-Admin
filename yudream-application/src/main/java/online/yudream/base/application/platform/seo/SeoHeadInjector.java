@@ -19,6 +19,28 @@ public final class SeoHeadInjector {
         if (template == null || template.isBlank() || meta == null) {
             return template;
         }
+        String block = fragment(meta, canonicalUrl);
+        String withoutTitle = template.replaceFirst("(?s)<title>[^<]*</title>", "");
+        int headIndex = withoutTitle.indexOf("<head>");
+        if (headIndex < 0) {
+            return block + withoutTitle;
+        }
+        return withoutTitle.substring(0, headIndex + "<head>".length())
+                + block
+                + withoutTitle.substring(headIndex + "<head>".length());
+    }
+
+    /**
+     * 只生成 head 片段（title/meta/og/canonical/robots），供 nginx SSI 的 /__seo/head 子请求使用。
+     *
+     * @param meta         路由元数据
+     * @param canonicalUrl 规范地址，可空
+     * @return 可直接插入 &lt;head&gt; 的 HTML 片段
+     */
+    public static String fragment(SeoMeta meta, String canonicalUrl) {
+        if (meta == null) {
+            return "";
+        }
         StringBuilder block = new StringBuilder();
         String title = hasText(meta.title()) ? meta.title() : "正在加载";
         block.append("<title>").append(escapeHtml(title)).append("</title>");
@@ -40,14 +62,7 @@ public final class SeoHeadInjector {
             block.append("<meta property=\"og:url\" content=\"").append(escapeHtml(canonicalUrl)).append("\"/>");
             block.append("<link rel=\"canonical\" href=\"").append(escapeHtml(canonicalUrl)).append("\"/>");
         }
-        String withoutTitle = template.replaceFirst("(?s)<title>[^<]*</title>", "");
-        int headIndex = withoutTitle.indexOf("<head>");
-        if (headIndex < 0) {
-            return block + withoutTitle;
-        }
-        return withoutTitle.substring(0, headIndex + "<head>".length())
-                + block
-                + withoutTitle.substring(headIndex + "<head>".length());
+        return block.toString();
     }
 
     static String escapeHtml(String value) {

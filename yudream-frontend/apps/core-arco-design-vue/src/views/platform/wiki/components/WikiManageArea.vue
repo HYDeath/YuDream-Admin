@@ -6,6 +6,7 @@ import WikiGeneratedPanel from './WikiGeneratedPanel.vue'
 import WikiGraphPanel from './WikiGraphPanel.vue'
 import WikiIngestPanel from './WikiIngestPanel.vue'
 import WikiLintPanel from './WikiLintPanel.vue'
+import WikiMarkdownImportPanel from './WikiMarkdownImportPanel.vue'
 import WikiMembersPanel from './WikiMembersPanel.vue'
 import WikiCommentsPanel from './WikiCommentsPanel.vue'
 import WikiOverviewPanel from './WikiOverviewPanel.vue'
@@ -27,6 +28,7 @@ const store = inject(wikiWorkbenchKey)!
 const panelComponents: Record<string, Component> = {
   overview: WikiOverviewPanel,
   sources: WikiSourcesPanel,
+  import: WikiMarkdownImportPanel,
   ingest: WikiIngestPanel,
   generated: WikiGeneratedPanel,
   review: WikiReviewPanel,

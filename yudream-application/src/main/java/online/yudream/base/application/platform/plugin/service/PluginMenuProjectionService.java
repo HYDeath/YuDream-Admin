@@ -1,6 +1,7 @@
 package online.yudream.base.application.platform.plugin.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import online.yudream.base.domain.common.exception.BizException;
 import online.yudream.base.domain.platform.plugin.enumerate.PluginMenuMode;
 import online.yudream.base.domain.platform.plugin.valobj.PluginFrontendModuleInfo;
@@ -25,11 +26,49 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PluginMenuProjectionService {
 
+    /** 共享分类菜单码前缀，与 {@link PluginMenuCategory#menuCode()} 保持一致。 */
+    private static final String CATEGORY_CODE_PREFIX = "plugin-category:";
+
     private final MenuRepo menuRepo;
+
+    /**
+     * 已启用插件启动/升级时的分类收敛兜底，与 {@link #project} 一样按插件维度幂等执行。
+     * <p>投影在 MISSING_ONLY 下会跳过已初始化插件，存量模块菜单因此不会自动改父级；
+     * 这里只处理「父级是已下线分类」的记录，管理员手工整理过的结构保持不动。</p>
+     *
+     * @return 本次重绑的菜单条数
+     */
+    public int rebindRetiredCategoryParents(String pluginCode, List<PluginFrontendModuleInfo> modules) {
+        if (!StringUtils.hasText(pluginCode) || modules == null || modules.isEmpty()) {
+            return 0;
+        }
+        Map<String, PluginMenuPolicy> policies = new HashMap<>();
+        for (PluginFrontendModuleInfo module : modules) {
+            if (module == null || module.moduleName() == null) {
+                continue;
+            }
+            policies.put(menuCode(pluginCode, "module:" + module.moduleName().trim()), module.menuPolicy());
+        }
+        if (policies.isEmpty()) {
+            return 0;
+        }
+        int changed = 0;
+        for (Menu menu : menuRepo.findByPluginCode(pluginCode)) {
+            PluginMenuPolicy policy = policies.get(menu.getCode());
+            if (policy == null) {
+                continue;
+            }
+            if (rebindRetiredCategoryParent(menu, policy)) {
+                changed++;
+            }
+        }
+        return changed;
+    }
 
     public void project(String pluginCode, List<PluginFrontendModuleInfo> modules) {
         ProjectionPlan plan = validate(pluginCode, modules);
@@ -94,6 +133,42 @@ public class PluginMenuProjectionService {
             }
         }
         retireMissingFrontendMenus(pluginCode, declaredRegistrationKeys(plan));
+    }
+
+    /**
+     * 分类收敛兜底：存量菜单只在「当前父级属于已下线分类」时按当前声明重绑到目标分类。
+     * <p>投影本身只创建缺失记录、从不改写已有 parentCode，管理员手工调整过的结构因此不会被覆盖；
+     * 这里限定单向下线集合，重复执行时父级已不在下线集合内，天然幂等。</p>
+     *
+     * @return 是否发生了重绑
+     */
+    private boolean rebindRetiredCategoryParent(Menu moduleMenu, PluginMenuPolicy policy) {
+        if (!policy.categorized() || policy.category() == null) {
+            return false;
+        }
+        String currentParent = blankToNull(moduleMenu.getParentCode());
+        // 空父级视为历史遗留的顶层入口（分类机制引入前创建的记录），一并归位；
+        // 非空且不是已下线分类的父级可能是管理员手工调整，保持不动。
+        boolean legacyRoot = currentParent == null;
+        if (!legacyRoot && !isRetiredCategoryMenuCode(currentParent)) {
+            return false;
+        }
+        String targetCategory = sharedCategory(policy.category()).getCode();
+        if (Objects.equals(currentParent, targetCategory)) {
+            return false;
+        }
+        moduleMenu.setParentCode(targetCategory);
+        menuRepo.save(moduleMenu);
+        log.info("Rebound plugin menu {} from {} to {}", moduleMenu.getCode(),
+                legacyRoot ? "top-level" : currentParent, targetCategory);
+        return true;
+    }
+
+    private boolean isRetiredCategoryMenuCode(String menuCode) {
+        if (menuCode == null || !menuCode.startsWith(CATEGORY_CODE_PREFIX)) {
+            return false;
+        }
+        return PluginMenuCategory.retired(menuCode.substring(CATEGORY_CODE_PREFIX.length()));
     }
 
     /**

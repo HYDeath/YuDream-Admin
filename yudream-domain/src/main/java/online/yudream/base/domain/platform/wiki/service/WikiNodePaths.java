@@ -14,6 +14,8 @@ import java.util.Set;
 /** Resolves both persisted ancestor IDs and public slug paths from parent links, never from cached paths. */
 public final class WikiNodePaths {
     public static final int MAX_PARENT_CHAIN_DEPTH = 200;
+    /** 单次归档/批量导入允许写入的节点总数上限：超出后整批拒绝，避免畸形输入拖垮服务。 */
+    public static final int MAX_IMPORT_NODES = 5000;
 
     private final Long spaceId;
     private final Map<Long, WikiNode> byId = new HashMap<>();

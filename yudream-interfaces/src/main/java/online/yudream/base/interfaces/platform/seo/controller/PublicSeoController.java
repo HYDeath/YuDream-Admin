@@ -52,4 +52,27 @@ public class PublicSeoController {
     public ResponseEntity<String> sitemap() {
         return ResponseEntity.ok(seoViewAppService.sitemapXml());
     }
+
+    /**
+     * nginx SSI 子请求：/__seo/head -> 这里。只返回 head 片段，供静态壳拼接，
+     * 任何异常都退化为空片段，避免错误正文被写进页面。
+     */
+    @GetMapping(value = "/api/public/seo/head", produces = MediaType.TEXT_HTML_VALUE + ";charset=UTF-8")
+    public ResponseEntity<String> headFragment(@RequestHeader(value = "X-SEO-Path", required = false) String headerPath,
+                                               @RequestParam(value = "path", required = false) String queryPath) {
+        return ResponseEntity.ok(seoViewAppService.renderHeadFragment(pickPath(headerPath, queryPath)));
+    }
+
+    /**
+     * nginx SSI 子请求：/__seo/body -> 这里。当前不预渲染正文，返回空片段。
+     */
+    @GetMapping(value = "/api/public/seo/body", produces = MediaType.TEXT_HTML_VALUE + ";charset=UTF-8")
+    public ResponseEntity<String> bodyFragment(@RequestHeader(value = "X-SEO-Path", required = false) String headerPath,
+                                               @RequestParam(value = "path", required = false) String queryPath) {
+        return ResponseEntity.ok(seoViewAppService.renderBodyFragment(pickPath(headerPath, queryPath)));
+    }
+
+    private static String pickPath(String headerPath, String queryPath) {
+        return headerPath != null && !headerPath.isBlank() ? headerPath : queryPath;
+    }
 }

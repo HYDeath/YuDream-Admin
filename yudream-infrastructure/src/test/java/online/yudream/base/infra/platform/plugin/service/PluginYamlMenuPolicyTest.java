@@ -2,6 +2,7 @@ package online.yudream.base.infra.platform.plugin.service;
 
 import online.yudream.base.domain.common.exception.BizException;
 import online.yudream.base.domain.platform.plugin.enumerate.PluginMenuMode;
+import online.yudream.base.domain.platform.plugin.valobj.PluginMenuCategory;
 import online.yudream.base.domain.platform.plugin.valobj.PluginMenuPolicy;
 import org.junit.jupiter.api.Test;
 
@@ -32,13 +33,35 @@ class PluginYamlMenuPolicyTest {
     @Test
     void builtInCategoriesProvideStableCodesAndLocalizedNames() {
         for (String[] category : new String[][]{
-                {"mc", "MC"}, {"todo", "待办"}, {"social", "社交"}, {"content", "内容"},
-                {"campus", "校园"}, {"client", "客户端"}, {"trade", "交易"}, {"tools", "工具"}, {"play", "娱乐"}}) {
+                {"mc", "MC"}, {"social", "社交"}, {"content", "内容"}, {"exam", "题库"},
+                {"client", "客户端"}, {"trade", "交易"}, {"tools", "工具"}}) {
             PluginMenuPolicy policy = read("menu:\n  category: " + category[0] + "\n");
             assertTrue(policy.categorized());
             assertEquals("plugin-category:" + category[0], policy.category().menuCode());
             assertEquals(category[1], policy.category().name());
         }
+    }
+
+    @Test
+    void retiredCategoriesResolveToTheirSuccessorInsteadOfResurrectingARail() {
+        // 旧清单仍写已下线编码时不能重建一级入口，只能落到后继分类。
+        for (String[] category : new String[][]{
+                {"campus", "social"}, {"appearance", "content"}, {"play", "mc"},
+                {"todo", "tools"}, {"office", "tools"}}) {
+            PluginMenuPolicy policy = read("menu:\n  category: " + category[0] + "\n");
+            assertEquals("plugin-category:" + category[1], policy.category().menuCode(), category[0]);
+        }
+        assertTrue(PluginMenuCategory.retired("campus"));
+        assertFalse(PluginMenuCategory.retired("exam"));
+        // 对象形式也要归一：自定义名称/图标仍可覆盖，但分类码落到后继分类。
+        PluginMenuPolicy objectForm = read("""
+                menu:
+                  category:
+                    code: office
+                    name: 工具
+                    sort: 40
+                """);
+        assertEquals("plugin-category:tools", objectForm.category().menuCode());
     }
 
     @Test

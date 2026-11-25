@@ -99,6 +99,29 @@ public class SeoViewAppService {
     }
 
     /**
+     * 只渲染 head 片段，供 nginx SSI 的 /__seo/head 子请求拼接进静态壳；
+     * 与 renderView 共用同一套路由元数据解析，模板不可读时返回空片段（不泄漏错误正文）。
+     */
+    public String renderHeadFragment(String rawPath) {
+        try {
+            String path = SeoPathRules.normalizePath(rawPath);
+            return SeoHeadInjector.fragment(resolveMeta(path), canonicalUrl(path));
+        }
+        catch (Exception e) {
+            log.debug("SEO head 片段生成失败，按空片段处理: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 只渲染 body 片段，供 nginx SSI 的 /__seo/body 子请求使用；
+     * 当前实现不预渲染正文（SPA 挂载后接管），返回空串。
+     */
+    public String renderBodyFragment(String rawPath) {
+        return "";
+    }
+
+    /**
      * 公开内容 sitemap，5 分钟内存缓存。
      */
     public String sitemapXml() {

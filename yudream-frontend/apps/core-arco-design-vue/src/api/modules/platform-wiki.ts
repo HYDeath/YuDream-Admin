@@ -263,6 +263,96 @@ export const exportWikiArchive = (spaceId: string) => systemClient.get<unknown, 
 export const importWikiArchive = (content: string) => systemClient.post<unknown, ApiResponse<string>>('api/platform/wiki/import', { content })
 export const rebuildWikiIndex = (spaceId: string) => systemClient.post<unknown, ApiResponse<void>>(`api/platform/wiki/spaces/${spaceId}/rebuild-index`)
 
+// ---- 批量导入 Markdown 目录（旧 VuePress 站点迁移） ----
+
+/** 导入报告单页：titleSource 说明标题来自 frontmatter / heading / filename（后者即回退）。 */
+export interface WikiMarkdownImportPage {
+  id?: string
+  parentId?: string
+  sourcePath: string
+  path?: string
+  title: string
+  slug: string
+  titleSource: 'frontmatter' | 'heading' | 'filename' | string
+  sort?: number
+  published?: boolean
+  conversions?: string[]
+  error?: string
+  /** 前端表格行 key（a.md 与 a/index.md 会共用同一 sourcePath 之外的展示键，避免重复 key） */
+  key?: string
+}
+
+export interface WikiMarkdownImportAttachment {
+  sourcePath: string
+  fileId?: string
+  url?: string
+  imported: boolean
+  reason?: string
+}
+
+export interface WikiMarkdownImportReport {
+  dryRun: boolean
+  spaceId: string
+  spaceSlug: string
+  published: boolean
+  attachmentsEnabled: boolean
+  directoryCount: number
+  pageCount: number
+  attachmentCount: number
+  titleFallbackCount: number
+  unpublishedCount: number
+  pages: WikiMarkdownImportPage[]
+  skippedFiles: string[]
+  unconverted: string[]
+  warnings: string[]
+  attachments: WikiMarkdownImportAttachment[]
+  publishFailures: string[]
+}
+
+export interface WikiMarkdownImportOptions {
+  parentId?: string
+  dryRun?: boolean
+  publish?: boolean
+  importAttachments?: boolean
+  encoding?: string
+}
+
+/** 上传 zip（.md 目录打包，可含图片附件）。 */
+export function importWikiMarkdownArchive(spaceId: string, file: File, options: WikiMarkdownImportOptions = {}) {
+  const form = new FormData()
+  form.append('file', file)
+  const params = new URLSearchParams()
+  params.set('parentId', options.parentId || '0')
+  params.set('dryRun', String(options.dryRun ?? true))
+  params.set('publish', String(options.publish ?? false))
+  params.set('importAttachments', String(options.importAttachments ?? true))
+  if (options.encoding) {
+    params.set('encoding', options.encoding)
+  }
+  return systemClient.post<unknown, ApiResponse<WikiMarkdownImportReport>>(
+    `api/platform/wiki/spaces/${spaceId}/import/markdown/archive?${params.toString()}`,
+    form,
+    // 整包解析 + 逐页建节点可能远超默认超时，交给浏览器/网关慢慢等
+    { timeout: 0 },
+  )
+}
+
+/** JSON 形式：前端目录选择（或脚本直连）提交 [{ path, content }]。 */
+export function importWikiMarkdown(spaceId: string, files: { path: string, content: string }[], options: WikiMarkdownImportOptions = {}) {
+  return systemClient.post<unknown, ApiResponse<WikiMarkdownImportReport>>(
+    `api/platform/wiki/spaces/${spaceId}/import/markdown`,
+    {
+      parentId: options.parentId || '',
+      dryRun: options.dryRun ?? true,
+      publish: options.publish ?? false,
+      importAttachments: options.importAttachments ?? true,
+      encoding: options.encoding || '',
+      files,
+    },
+    { timeout: 0 },
+  )
+}
+
 // ---- 空间成员（实例 ACL）：全局权限码 + 空间 MANAGE 双闸门在后端 ----
 
 export type WikiMemberSubjectType = 'USER' | 'ROLE'
