@@ -265,7 +265,8 @@ export class RenderService {
   }
 
   private async capture(page: Page, input: RenderRequest): Promise<RenderResult> {
-    const maxHeight = input.maxHeight ?? limits.defaultMaxHeight;
+    // Element captures use their measured bounds. Full-page captures keep the default crop.
+    const maxHeight = input.maxHeight ?? (input.selector ? limits.maxHeight : limits.defaultMaxHeight);
     const format = input.format ?? "png";
     if (input.selector) {
       const element = page.locator(input.selector);

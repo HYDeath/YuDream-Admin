@@ -89,6 +89,13 @@ public class UserController {
         return Result.ok(UserWebAssembler.toRegisterRes(userAppService.register(UserWebAssembler.toRegisterCmd(request))));
     }
 
+    @PostMapping("/qq-register")
+    public Result<UserLoginRes> registerWithQq(@Valid @RequestBody UserRegisterRequest request, HttpServletRequest httpRequest) {
+        limitAuth("register-ip", clientIp(httpRequest));
+        var user = userAppService.registerWithQq(UserWebAssembler.toRegisterCmd(request));
+        return Result.ok(UserWebAssembler.toLoginRes(user, loginTokenAppService.issueForLogin(user.getId()), userAppService.avatarUrl(user)));
+    }
+
     @GetMapping("/register/verification-methods")
     public Result<List<UserVerificationMethodRes>> registerVerificationMethods() {
         return Result.ok(UserWebAssembler.toVerificationMethodResList(userAppService.availableVerificationMethods()));
@@ -109,10 +116,20 @@ public class UserController {
 
     @PostMapping("/login")
     public Result<UserLoginRes> login(@Valid @RequestBody UserLoginRequest request, HttpServletRequest httpRequest) {
+        return authenticate(request, httpRequest, false);
+    }
+
+    @PostMapping("/qq-bind-login")
+    public Result<UserLoginRes> bindWithQq(@Valid @RequestBody UserLoginRequest request, HttpServletRequest httpRequest) {
+        return authenticate(request, httpRequest, true);
+    }
+
+    private Result<UserLoginRes> authenticate(UserLoginRequest request, HttpServletRequest httpRequest, boolean qqOnly) {
         limitAuth("login-ip", clientIp(httpRequest));
         limitAuth("login-account", request.getUsername());
         try {
-            User user = userAppService.login(UserWebAssembler.toLoginCmd(request), request.getBindingToken());
+            var cmd = UserWebAssembler.toLoginCmd(request);
+            User user = qqOnly ? userAppService.loginWithQq(cmd, request.getBindingToken()) : userAppService.login(cmd, request.getBindingToken());
             LoginTokenDTO token = loginTokenAppService.issueForLogin(user.getId());
             UserLoginRes res = UserWebAssembler.toLoginRes(user, token, userAppService.avatarUrl(user));
             recordLoginLog(request, httpRequest, user, true, "success");
@@ -122,6 +139,15 @@ public class UserController {
             recordLoginLog(request, httpRequest, null, false, e.getMessage());
             throw e;
         }
+    }
+
+    @PostMapping("/me/confirm-password")
+    public Result<Void> confirmPassword(@RequestBody java.util.Map<String, String> body, HttpServletRequest request) {
+        long userId = StpUtil.getLoginIdAsLong();
+        limitAuth("login-ip", clientIp(request));
+        limitAuth("login-account", "me:" + userId);
+        userAppService.confirmPassword(userId, body.get("password"));
+        return Result.ok();
     }
 
     @PostMapping("/token/refresh")

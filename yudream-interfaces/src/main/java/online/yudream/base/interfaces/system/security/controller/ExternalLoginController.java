@@ -25,6 +25,10 @@ public class ExternalLoginController {
 
     @GetMapping("/api/external-login/providers")
     public Result<List<ExternalLoginProviderRes>> publicProviders() { return Result.ok(app.providers().stream().map(ExternalLoginWebAssembler::toRes).filter(ExternalLoginProviderRes::isEnabled).toList()); }
+    @GetMapping("/api/external-login/qq-oauth/status")
+    public Result<Boolean> qqEnabled() {
+        return Result.ok(app.providers().stream().anyMatch(provider -> "qq-oauth".equals(provider.getCode()) && provider.isEnabled()));
+    }
     @GetMapping("/api/system/security/external-login/providers")
     @PermissionRegister(code = "system:security:external-login:view", name = "查看第三方登录", module = "系统管理", desc = "查看第三方登录配置")
     public Result<List<ExternalLoginProviderRes>> providers() { return Result.ok(app.providers().stream().map(ExternalLoginWebAssembler::toRes).toList()); }

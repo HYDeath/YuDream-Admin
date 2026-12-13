@@ -76,6 +76,7 @@ public class UserAppService {
 
     /** 站点设置键：注册必需的身份核验方式编码（逗号分隔），为空表示不要求额外核验 */
     public static final String REQUIRED_VERIFICATIONS_SETTING_KEY = "system.auth.registration.required-verifications";
+    public static final String EMAIL_VERIFICATION_SETTING_KEY = "system.auth.registration.email-verification";
 
     private final UserRepo userRepo;
     private final SettingRepo settingRepo;
@@ -94,6 +95,13 @@ public class UserAppService {
     private final InitialPasswordSetupTokenProvider initialPasswordSetupTokenProvider;
     private final ApiSecurityPolicyRepo apiSecurityPolicyRepo;
 
+    @Transactional(readOnly = true)
+    public void confirmPassword(Long userId, String password) {
+        var user = userRepo.findById(userId).orElseThrow(() -> new BizException("用户不存在"));
+        if (user.getStatus() == UserStatus.DISABLED || user.getPassword() == null || password == null
+                || !user.getPassword().matches(password, passwordEncoder)) throw new BizException("密码不正确");
+    }
+
     @Transactional
     public User login(UserLoginCmd cmd) {
         return login(cmd, null);
@@ -101,12 +109,22 @@ public class UserAppService {
 
     @Transactional
     public User login(UserLoginCmd cmd, String bindingToken) {
+        return authenticate(cmd, bindingToken, false);
+    }
+
+    @Transactional
+    public User loginWithQq(UserLoginCmd cmd, String bindingToken) {
+        return authenticate(cmd, bindingToken, true);
+    }
+
+    private User authenticate(UserLoginCmd cmd, String bindingToken, boolean qqOnly) {
         ensureLoginAllowed(cmd);
         User user = findLoginUser(cmd);
         if (user.getStatus() == UserStatus.DISABLED) {
             throw new BizException("用户已停用");
         }
-        externalLoginBindingAppService.claim(bindingToken, user.getId());
+        if (qqOnly) externalLoginBindingAppService.claimQq(bindingToken, user.getId());
+        else externalLoginBindingAppService.claim(bindingToken, user.getId());
         log.info("用户登录成功: id={}, username={}", user.getId(), user.getUsername());
         eventPublisher.publishEvent(LoginSucceededDomainEvent.of(user.getId(), cmd.getUsername()));
         return user;
@@ -114,9 +132,19 @@ public class UserAppService {
 
     @Transactional
     public UserRegisterDTO register(UserRegisterCmd cmd) {
+        return UserAssembler.toRegisterDTO(createUser(cmd, false));
+    }
+
+    @Transactional
+    public User registerWithQq(UserRegisterCmd cmd) {
+        return createUser(cmd, true);
+    }
+
+    private User createUser(UserRegisterCmd cmd, boolean qqOnly) {
+        if (qqOnly && !StringUtils.hasText(cmd.getBindingToken())) throw new BizException("请先完成 QQ 授权");
         ensureOpenRegistration();
         ensureRegisterAllowed(cmd);
-        boolean identityVerified = ensureRequiredVerifications(cmd) || optionalVerificationPassed(cmd);
+        boolean identityVerified = ensureRequiredVerifications(cmd);
         if (userRepo.existsVerifiedByUsername(cmd.getUsername())) {
             throw new BizException("用户名已存在");
         }
@@ -130,6 +158,11 @@ public class UserAppService {
         Role userRole = roleRepo.findBySystemType(SystemRoleType.USER)
                 .orElseThrow(() -> new BizException("普通用户角色未初始化"));
 
+        var binding = qqOnly ? externalLoginBindingAppService.takeQq(cmd.getBindingToken())
+                : externalLoginBindingAppService.take(cmd.getBindingToken());
+        boolean verifiedByBinding = binding != null && (!qqOnly ||
+                (cmd.getUsername().toLowerCase(java.util.Locale.ROOT) + "@qq-login.invalid").equals(email.getValue()));
+        identityVerified = identityVerified || verifiedByBinding || !emailVerificationRequired() || optionalVerificationPassed(cmd);
         User user = User.builder()
                 .username(cmd.getUsername())
                 .nickname(cmd.getNickname())
@@ -141,7 +174,15 @@ public class UserAppService {
         user.assignRoles(RoleID.of(userRole.getId()));
 
         User saved = userRepo.save(user);
-        externalLoginBindingAppService.claim(cmd.getBindingToken(), saved.getId());
+        if (binding != null) {
+            try {
+                externalLoginBindingAppService.bind(binding, saved.getId());
+            } catch (BizException conflict) {
+                // A competing callback bound this external identity while the new user was being saved.
+                userRepo.deleteByIds(List.of(saved.getId()));
+                throw conflict;
+            }
+        }
 
         if (!identityVerified) {
             String token = emailVerifyTokenProvider.generate(saved.getId(), email.getValue());
@@ -151,7 +192,7 @@ public class UserAppService {
         log.info("用户注册成功: id={}, username={}, email={}, deptId={}, roleId={}",
                 saved.getId(), saved.getUsername(), email.getValue(), rootDept.getId(), userRole.getId());
         eventPublisher.publishEvent(UserRegisteredDomainEvent.of(saved.getId(), saved.getUsername(), email.getValue()));
-        return UserAssembler.toRegisterDTO(saved);
+        return saved;
     }
 
     /**
@@ -462,6 +503,13 @@ public class UserAppService {
             }
         }
         return false;
+    }
+
+    private boolean emailVerificationRequired() {
+        return settingRepo.findByKey(EMAIL_VERIFICATION_SETTING_KEY)
+                .map(online.yudream.base.domain.system.setting.aggregate.Setting::getValue)
+                .map(value -> !"false".equalsIgnoreCase(value.trim()))
+                .orElse(true);
     }
 
     private List<String> requiredVerificationCodes() {

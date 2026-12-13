@@ -60,6 +60,8 @@ public class EmailVerificationAccessInterceptor implements HandlerInterceptor {
             return true;
         }
         if (path.equals("/api/user/login")
+                || path.equals("/api/user/qq-register")
+                || path.equals("/api/user/qq-bind-login")
                 || path.equals("/api/user/register")
                 || path.equals("/api/user/register/verification-methods")
                 || path.equals("/api/user/token/refresh")

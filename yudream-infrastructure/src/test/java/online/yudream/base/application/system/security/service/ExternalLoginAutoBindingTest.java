@@ -34,6 +34,7 @@ class ExternalLoginAutoBindingTest {
     private int exchanges;
     private int issuedSessions;
     private ExternalLoginAppService app;
+    private ExternalLoginBindingAppService bindingService;
 
     @BeforeEach
     void setUp() {
@@ -73,8 +74,9 @@ class ExternalLoginAutoBindingTest {
         PluginExtensionQuery extensions = new PluginExtensionQuery() {
             public <I> List<I> extensions(Class<I> type) { return List.of(type.cast(provider)); }
         };
+        bindingService = new ExternalLoginBindingAppService(tickets, accounts, userRepo);
         app = new ExternalLoginAppService(null, accounts, null, userApp, tokens, tickets,
-                new ExternalLoginBindingAppService(tickets, accounts, userRepo), extensions, null);
+                bindingService, extensions, null);
         authorize(null);
     }
 
@@ -168,6 +170,29 @@ class ExternalLoginAutoBindingTest {
 
     private PluginExternalLoginIdentity identity(String localId) {
         return new PluginExternalLoginIdentity("student@school.edu.cn", "student", null, null, null, localId);
+    }
+
+    @Test
+    void qqOnboardingRequiresOneUnusedQqOauthTicket() {
+        assertThrows(BizException.class, () -> bindingService.claimQq(null, userId));
+        assertThrows(BizException.class, () -> bindingService.claimQq("expired", userId));
+        for (var binding : List.of(
+                new ExternalLoginTicketStore.Binding("eduroam", "oauth2", "subject", null, null, null, null),
+                new ExternalLoginTicketStore.Binding("qq-oauth", "other", "subject", null, null, null, null))) {
+            tickets.saveBinding("wrong", binding);
+            assertThrows(BizException.class, () -> bindingService.claimQq("wrong", userId));
+            assertNull(accounts.account);
+        }
+        var qq = new ExternalLoginTicketStore.Binding("qq-oauth", "oauth2", "qq-openid", null, null, null, null);
+        tickets.saveBinding("valid", qq);
+        bindingService.claimQq("valid", userId);
+        assertEquals(userId, accounts.account.getUserId());
+        assertEquals("qq-openid", accounts.account.getSocialUid());
+        assertThrows(BizException.class, () -> bindingService.claimQq("valid", userId));
+        users.put(userId + 1, User.builder().id(userId + 1).status(UserStatus.ACTIVE).build());
+        tickets.saveBinding("another", qq);
+        assertThrows(BizException.class, () -> bindingService.claimQq("another", userId + 1));
+        assertEquals(userId, accounts.account.getUserId());
     }
     private void authorize(Long bindId) {
         tickets.saveState("state", new ExternalLoginTicketStore.State("eduroam", "eduroam", bindId));

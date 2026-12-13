@@ -21,8 +21,30 @@ public class ExternalLoginBindingAppService {
     @Transactional
     public void claim(String bindingToken, Long userId) {
         if (!StringUtils.hasText(bindingToken)) return;
-        ExternalLoginTicketStore.Binding binding = ticketStore.consumeBinding(bindingToken)
+        var binding = take(bindingToken);
+        ensureActiveUser(userId);
+        bind(binding, userId);
+    }
+
+    /** Consume the proof before persisting a new user, also on standalone MongoDB. */
+    public ExternalLoginTicketStore.Binding take(String bindingToken) {
+        if (!StringUtils.hasText(bindingToken)) return null;
+        return ticketStore.consumeBinding(bindingToken)
                 .orElseThrow(() -> new BizException("第三方账号绑定凭证已失效"));
+    }
+
+    public ExternalLoginTicketStore.Binding takeQq(String bindingToken) {
+        if (!StringUtils.hasText(bindingToken)) throw new BizException("请先完成 QQ 授权");
+        var binding = take(bindingToken);
+        if (!"qq-oauth".equals(binding.providerCode()) || !"oauth2".equals(binding.platformType())) {
+            throw new BizException("请使用 QQ 登录的绑定凭证");
+        }
+        return binding;
+    }
+
+    @Transactional
+    public void claimQq(String bindingToken, Long userId) {
+        var binding = takeQq(bindingToken);
         ensureActiveUser(userId);
         bind(binding, userId);
     }

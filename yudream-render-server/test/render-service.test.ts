@@ -169,6 +169,22 @@ describe("RenderService url-html", () => {
     }));
   });
 
+  it("captures a tall selected element while respecting an explicit height limit", async () => {
+    const harness = createHarness();
+    const element = {
+      boundingBox: vi.fn(async () => ({ x: 0, y: 0, width: 1800, height: 4280 })),
+      screenshot: vi.fn(async () => Buffer.from("fixture"))
+    };
+    harness.page.locator.mockReturnValue(element);
+    const request = { html: '<main id="roster"></main>', selector: "#roster" };
+    const result = await harness.service.renderHtml(request);
+    expect([result.width, result.height]).toEqual([1800, 4280]);
+    await expect(harness.service.renderHtml({ ...request, maxHeight: 4000 })).rejects.toThrow("4000px");
+    element.boundingBox.mockResolvedValue({ x: 0, y: 0, width: 1800, height: limits.maxHeight + 1 });
+    await expect(harness.service.renderHtml(request)).rejects.toThrow(`${limits.maxHeight}px`);
+    expect(element.screenshot).toHaveBeenCalledTimes(1);
+  });
+
   it("stitches png tiles when CDP capture is unavailable", async () => {
     const harness = createHarness();
     harness.page.evaluate.mockResolvedValue(1_500);
