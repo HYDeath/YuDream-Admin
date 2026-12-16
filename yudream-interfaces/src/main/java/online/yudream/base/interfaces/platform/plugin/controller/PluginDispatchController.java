@@ -36,7 +36,7 @@ public class PluginDispatchController {
     private final ObjectMapper objectMapper;
 
     @RequestMapping({"/api/plugins/{code}", "/api/plugins/{code}/**"})
-    public ResponseEntity<Object> dispatch(
+    public Object dispatch(
             @PathVariable String code,
             HttpServletRequest request,
             HttpServletResponse response
@@ -51,13 +51,13 @@ public class PluginDispatchController {
         PluginHttpDispatchDTO result = pluginAppService.dispatch(
                 PluginWebAssembler.toDispatchCmd(code, path, body, request, principal)
         );
-        return respond(result);
+        return isSse(result) ? sse(result, response) : respond(result);
     }
 
     /** multipart/form-data 请求：parts 从 servlet 解析后透传给插件；流式端点惰性透传。 */
     @RequestMapping(value = {"/api/plugins/{code}", "/api/plugins/{code}/**"},
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<Object> dispatchMultipart(
+    public Object dispatchMultipart(
             @PathVariable String code,
             HttpServletRequest request,
             HttpServletResponse response
@@ -71,14 +71,14 @@ public class PluginDispatchController {
                 PluginWebAssembler.toDispatchCmd(code, path, null, request, principal,
                         PluginWebAssembler.httpParts(request))
         );
-        return respond(result);
+        return isSse(result) ? sse(result, response) : respond(result);
     }
 
     /**
      * 流式分发：query/body/parts 以惰性 Supplier 传入，运行时网关在鉴权与 Content-Length
      * 前置限长通过后才物化，确保鉴权先于任何请求体消费。
      */
-    private ResponseEntity<Object> respondStreaming(String code,
+    private Object respondStreaming(String code,
                                                     String path,
                                                     HttpServletRequest request,
                                                     HttpServletResponse response,
@@ -89,9 +89,9 @@ public class PluginDispatchController {
         return respond(result, response);
     }
 
-    private ResponseEntity<Object> respond(PluginHttpDispatchDTO result, HttpServletResponse response) {
+    private Object respond(PluginHttpDispatchDTO result, HttpServletResponse response) {
         if (isSse(result)) {
-            return respond(result);
+            return sse(result, response);
         }
         if (result.getBody() instanceof PluginHttpResponseBody streamBody) {
             // 真流式：直写原生 Servlet 输出（绕开响应缓存包装），写完返回 null（响应已处理）
@@ -105,11 +105,26 @@ public class PluginDispatchController {
         HttpHeaders headers = new HttpHeaders();
         result.getHeaders().forEach(headers::add);
         headers.setContentType(MediaType.parseMediaType(result.getContentType()));
-        if (isSse(result)) {
-            headers.setCacheControl("no-cache");
-            return ResponseEntity.status(result.getStatus()).headers(headers).body(toEmitter((PluginSseStream) result.getBody()));
-        }
         return ResponseEntity.status(result.getStatus()).headers(headers).body(responseBody(result));
+    }
+
+    /**
+     * 插件 SSE：必须把 SseEmitter 本身作为处理器返回值交给 Spring。
+     * Spring 只按声明泛型识别 ResponseEntity 里的 emitter，包在 ResponseEntity&lt;Object&gt; 中会被当普通
+     * body 写成 Content-Length: 0 的空 200 并立即关闭，客户端随即重连、形成每几秒一次的轮询。
+     * 状态码与插件头直接写到 servlet 响应；Connection 等逐跳头交给容器处理。
+     */
+    private SseEmitter sse(PluginHttpDispatchDTO result, HttpServletResponse response) {
+        response.setStatus(result.getStatus());
+        result.getHeaders().forEach((name, value) -> {
+            if (!"connection".equalsIgnoreCase(name) && !"content-length".equalsIgnoreCase(name)) {
+                response.setHeader(name, value);
+            }
+        });
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache");
+        response.setHeader("X-Accel-Buffering", "no");
+        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+        return toEmitter((PluginSseStream) result.getBody());
     }
 
     private boolean isSse(PluginHttpDispatchDTO result) {
