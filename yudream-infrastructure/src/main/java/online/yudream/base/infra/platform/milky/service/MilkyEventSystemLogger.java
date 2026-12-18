@@ -43,7 +43,7 @@ public class MilkyEventSystemLogger {
                     firstNonBlank(scene, "-"),
                     firstNonBlank(firstText(data, "peer_id", "group_id", "channel_id", "guild_id"), "-"),
                     firstNonBlank(firstText(data, "sender_id", "user_id"), "-"),
-                    firstNonBlank(firstText(data, "message_seq", "msg_id", "request_id"), "-"),
+                    firstNonBlank(sequence(data), "-"),
                     data.get("mention_self"),
                     firstNonBlank(event.selfId(), "-"),
                     atMentions.isEmpty() ? "-" : atMentions,
@@ -65,15 +65,22 @@ public class MilkyEventSystemLogger {
         return textFromSegments(data.get("segments"));
     }
 
+    /** 入群申请编号可以用来审批，只留末 6 位供对照。 */
+    static String sequence(Map<String, Object> data) {
+        String value = firstText(data, "message_seq", "msg_id", "request_id");
+        boolean request = data.containsKey("request_id") || String.valueOf(data.get("native_type")).contains("JOIN_REQUEST");
+        return value == null || !request || value.length() <= 6 ? value : "…" + value.substring(value.length() - 6);
+    }
+
     static String maskCodes(String value) {
-        return value.replaceAll("(?<!\\p{Nd})\\p{Nd}{6}(?!\\p{Nd})", "******");
+        return value.replaceAll("(?<!\\p{Nd})(?:\\p{Nd}{4}|\\p{Nd}{6})(?!\\p{Nd})", "******");
     }
 
     static String preview(String value) {
         if (value == null || value.isBlank()) {
             return "-";
         }
-        // 群里会出现官网一次性验证码，独立的 6 位数字一律不落日志。
+        // 群里会出现官网验证码（4 位或 6 位），独立出现的一律不落日志。
         String compact = maskCodes(value).replaceAll("\\s+", " ").trim();
         if (compact.length() <= CONTENT_LIMIT) {
             return compact;

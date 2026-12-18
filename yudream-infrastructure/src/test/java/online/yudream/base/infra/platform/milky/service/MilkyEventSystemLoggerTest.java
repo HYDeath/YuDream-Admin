@@ -87,4 +87,13 @@ class MilkyEventSystemLoggerTest {
         assertEquals("******", MilkyEventSystemLogger.preview("６０４８２７"));
         assertEquals("13604827000 12345", MilkyEventSystemLogger.preview("13604827000 12345"));
     }
+
+    @Test
+    void hidesLinkCodesAndJoinRequestIds() {
+        assertEquals("绑定 ******", MilkyEventSystemLogger.preview("绑定 4821"));
+        assertEquals("绑定******吧", MilkyEventSystemLogger.preview("绑定４８２１吧"));
+        assertEquals("第 12 天", MilkyEventSystemLogger.preview("第 12 天"));
+        assertEquals("…cdef12", MilkyEventSystemLogger.sequence(Map.of("native_type", "GROUP_JOIN_REQUEST", "message_seq", "90ab34cdef12")));
+        assertEquals("ROBOT1.0_abc", MilkyEventSystemLogger.sequence(Map.of("native_type", "GROUP_MESSAGE_CREATE", "msg_id", "ROBOT1.0_abc")));
+    }
 }
