@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import online.yudream.base.domain.platform.milky.aggregate.MilkyConnection;
 import online.yudream.base.domain.platform.milky.enumerate.MilkyConnectionProtocol;
+import online.yudream.base.domain.platform.milky.enumerate.OfficialQqBotIntent;
 import online.yudream.base.domain.platform.milky.model.MilkyModels;
 import online.yudream.base.infra.platform.milky.service.ReactorMilkyEventGateway;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -39,6 +41,13 @@ public class OfficialQqBotEventGateway {
     private static final int OP_HELLO = 10;
     private static final int OP_HEARTBEAT_ACK = 11;
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private static final Duration CLOSE_STATUS_WAIT = Duration.ofSeconds(2);
+    private static final int CLOSE_INVALID_INTENT = 4013;
+    private static final int CLOSE_INTENT_DENIED = 4014;
+    /** 发出 Identify 后连续多少次没等到 READY 就去掉可选 intent（网关没有给出 4014 时的兜底）。 */
+    private static final int MAX_UNREADY_IDENTIFY = 3;
+    /** 需要单独授权的 intent：没有权限时去掉它重连，不影响其余事件。 */
+    private static final int OPTIONAL_INTENTS = OfficialQqBotIntent.GROUP_MEMBER_EVENT.bit();
 
     private final OfficialQqBotAccessTokenClient tokens;
     private final OfficialQqBotSessionStore sessions;
@@ -51,7 +60,10 @@ public class OfficialQqBotEventGateway {
         connection.officialMentionOpenIds().forEach(id -> sessions.rememberSelfAlias(connectionId, id));
         AtomicReference<Session> session = new AtomicReference<>();
         AtomicBoolean resumable = new AtomicBoolean();
-        return Mono.defer(() -> connectOnce(connection, listener, session, resumable))
+        Intents intents = new Intents(connection.officialIntents());
+        return Mono.defer(() -> connectOnce(connection, listener, session, resumable, intents))
+                .onErrorResume(error -> dropOptionalIntents(connectionId, error, session, resumable, intents)
+                        ? connectOnce(connection, listener, session, resumable, intents) : Mono.error(error))
                 .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1)).maxBackoff(Duration.ofMinutes(1)).jitter(0.25d)
                         .doBeforeRetry(signal -> {
                             Session current = session.get();
@@ -67,14 +79,35 @@ public class OfficialQqBotEventGateway {
     }
 
     private Mono<Void> connectOnce(MilkyConnection connection, ReactorMilkyEventGateway.Listener listener,
-                                   AtomicReference<Session> session, AtomicBoolean resumable) {
+                                   AtomicReference<Session> session, AtomicBoolean resumable, Intents intents) {
         return Mono.fromCallable(() -> gatewayUrl(connection))
                 .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(gateway -> connectWebsocket(connection, listener, session, resumable, gateway));
+                .flatMap(gateway -> connectWebsocket(connection, listener, session, resumable, intents, gateway));
+    }
+
+    /** 可选 intent 没有权限时网关会断开：去掉后立即重新鉴权，本连接存续期间不再尝试，避免机器人掉线。 */
+    private boolean dropOptionalIntents(Long connectionId, Throwable error, AtomicReference<Session> session,
+                                        AtomicBoolean resumable, Intents intents) {
+        if ((intents.mask().get() & OPTIONAL_INTENTS) == 0) {
+            return false;
+        }
+        boolean denied = error instanceof GatewayClosedException closed
+                && (closed.code == CLOSE_INTENT_DENIED || closed.code == CLOSE_INVALID_INTENT);
+        if (!denied && intents.unready().get() < MAX_UNREADY_IDENTIFY) {
+            return false;
+        }
+        int next = intents.mask().updateAndGet(mask -> mask & ~OPTIONAL_INTENTS);
+        intents.unready().set(0);
+        session.set(null);
+        resumable.set(false);
+        log.warn("Official QQ bot gateway refused optional intent GROUP_MEMBER_EVENT (1<<24), reconnecting without it: "
+                + "connectionId={}, intents={}, reason={}", connectionId, next, String.valueOf(error));
+        return true;
     }
 
     private Mono<Void> connectWebsocket(MilkyConnection connection, ReactorMilkyEventGateway.Listener listener,
-                                        AtomicReference<Session> session, AtomicBoolean resumable, URI gateway) {
+                                        AtomicReference<Session> session, AtomicBoolean resumable,
+                                        Intents intents, URI gateway) {
         Long connectionId = connection.getId();
         log.info("Official QQ bot gateway connecting: connectionId={}, endpoint={}", connectionId, gateway);
         AtomicLong heartbeatInterval = new AtomicLong(45_000);
@@ -88,10 +121,24 @@ public class OfficialQqBotEventGateway {
                 .uri(gateway)
                 .handle((inbound, outbound) -> inbound.receive().asString()
                         .publishOn(Schedulers.boundedElastic())
-                        .concatMap(raw -> handle(connection, raw, outbound, listener, session, resumable, heartbeatInterval, heartbeat))
-                        .then())
+                        .concatMap(raw -> handle(connection, raw, outbound, listener, session, resumable, intents, heartbeatInterval, heartbeat))
+                        .then(Mono.defer(() -> inbound.receiveCloseStatus()
+                                .doOnNext(status -> log.info("Official QQ bot gateway peer closed: connectionId={}, code={}, reason={}",
+                                        connectionId, status.code(), status.reasonText()))
+                                .map(status -> status.code())
+                                .timeout(CLOSE_STATUS_WAIT, Mono.just(-1))
+                                .defaultIfEmpty(-1)
+                                // 服务端主动关闭也要重连，否则机器人会一直离线；手动关闭走 dispose，不会到这里。
+                                .flatMap(code -> {
+                                    if (code == 4006 || code == 4007 || code >= 4900 && code <= 4913) {
+                                        session.set(null); // 会话失效，须重新鉴权而不是 Resume
+                                    }
+                                    return Mono.<Void>error(new GatewayClosedException(code));
+                                }))))
                 .doOnError(error -> {
-                    if (error instanceof GatewayControlException control) {
+                    if (error instanceof GatewayClosedException closed) {
+                        log.warn("Official QQ bot gateway closed by server: connectionId={}, code={}", connectionId, closed.code);
+                    } else if (error instanceof GatewayControlException control) {
                         log.warn("Official QQ bot gateway control signal: connectionId={}, action={}",
                                 connectionId, control.getMessage());
                     } else if (expectedTransportError(error)) {
@@ -112,7 +159,7 @@ public class OfficialQqBotEventGateway {
 
     private Mono<Void> handle(MilkyConnection connection, String raw, WebsocketOutbound outbound,
                               ReactorMilkyEventGateway.Listener listener, AtomicReference<Session> session,
-                              AtomicBoolean resumable, AtomicLong heartbeatInterval, AtomicReference<Disposable> heartbeat) {
+                              AtomicBoolean resumable, Intents intents, AtomicLong heartbeatInterval, AtomicReference<Disposable> heartbeat) {
         JsonNode payload;
         try {
             payload = mapper.readTree(raw);
@@ -129,7 +176,7 @@ public class OfficialQqBotEventGateway {
             }
         }
         return switch (op) {
-            case OP_HELLO -> hello(connection, payload, outbound, session, resumable, heartbeatInterval, heartbeat);
+            case OP_HELLO -> hello(connection, payload, outbound, session, resumable, intents, heartbeatInterval, heartbeat);
             case OP_HEARTBEAT_ACK -> Mono.empty();
             case OP_RECONNECT -> {
                 resumable.set(true);
@@ -141,6 +188,9 @@ public class OfficialQqBotEventGateway {
                 yield Mono.error(new GatewayControlException("official gateway session invalid"));
             }
             case OP_DISPATCH -> {
+                if ("READY".equals(payload.path("t").asText(""))) {
+                    intents.unready().set(0);
+                }
                 dispatch(connection, payload, listener, session);
                 yield Mono.empty();
             }
@@ -149,7 +199,7 @@ public class OfficialQqBotEventGateway {
     }
 
     private Mono<Void> hello(MilkyConnection connection, JsonNode payload, WebsocketOutbound outbound,
-                             AtomicReference<Session> session, AtomicBoolean resumable,
+                             AtomicReference<Session> session, AtomicBoolean resumable, Intents intents,
                              AtomicLong heartbeatInterval, AtomicReference<Disposable> heartbeat) {
         long interval = payload.path("d").path("heartbeat_interval").asLong(45_000);
         heartbeatInterval.set(Math.max(5_000, interval));
@@ -161,9 +211,10 @@ public class OfficialQqBotEventGateway {
                     "session_id", current.sessionId(),
                     "seq", current.lastSequence().get())));
         }
+        intents.unready().incrementAndGet();
         return send(outbound, op(OP_IDENTIFY, Map.of(
                 "token", tokens.authorization(connection.toApiContext()),
-                "intents", connection.officialIntents(),
+                "intents", intents.mask().get(),
                 "shard", new int[]{0, 1})));
     }
 
@@ -175,6 +226,9 @@ public class OfficialQqBotEventGateway {
             session.set(new Session(sessionId, new AtomicLong(payload.path("s").asLong(0))));
             String userId = payload.path("d").path("user").path("id").asText(connection.getAppId());
             sessions.rememberSelf(connection.getId(), userId);
+            log.info("Official QQ bot gateway ready: connectionId={}", connection.getId());
+        } else if ("RESUMED".equals(type)) {
+            log.info("Official QQ bot gateway resumed: connectionId={}", connection.getId());
         }
         MilkyModels.Event event = OfficialQqBotEventNormalizer.normalize(payload, sessions, connection.getId());
         if (event == null) {
@@ -273,6 +327,28 @@ public class OfficialQqBotEventGateway {
         @Override
         public String toString() {
             return getMessage();
+        }
+    }
+
+    /** 服务端关闭了连接；code 为 -1 表示没有给出关闭码。 */
+    private static final class GatewayClosedException extends IllegalStateException {
+        private final int code;
+
+        private GatewayClosedException(int code) {
+            super("official gateway closed by server, code=" + code);
+            this.code = code;
+        }
+
+        @Override
+        public String toString() {
+            return getMessage();
+        }
+    }
+
+    /** 本次连接实际使用的 intents，以及连续鉴权未就绪的次数。 */
+    private record Intents(AtomicInteger mask, AtomicInteger unready) {
+        private Intents(int mask) {
+            this(new AtomicInteger(mask), new AtomicInteger());
         }
     }
 

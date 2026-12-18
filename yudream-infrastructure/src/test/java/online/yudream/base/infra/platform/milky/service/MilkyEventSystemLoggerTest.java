@@ -78,4 +78,13 @@ class MilkyEventSystemLoggerTest {
         assertEquals("abc", MilkyEventSystemLogger.content(Map.of(
                 "segments", List.of(Map.of("type", "text", "data", Map.of("text", "abc"))))));
     }
+
+    /** 群里会出现官网一次性验证码：独立的 6 位数字不落日志，更长的号码不受影响。 */
+    @Test
+    void standaloneSixDigitCodesNeverReachTheLog() {
+        assertEquals("绑定 ****** 谢谢", MilkyEventSystemLogger.preview("绑定 604827 谢谢"));
+        assertEquals("绑定******", MilkyEventSystemLogger.preview("绑定604827"));
+        assertEquals("******", MilkyEventSystemLogger.preview("６０４８２７"));
+        assertEquals("13604827000 12345", MilkyEventSystemLogger.preview("13604827000 12345"));
+    }
 }

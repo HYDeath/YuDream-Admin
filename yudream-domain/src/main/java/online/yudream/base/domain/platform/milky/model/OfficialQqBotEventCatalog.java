@@ -132,9 +132,9 @@ public final class OfficialQqBotEventCatalog {
         put(kinds, "C2C_MSG_RECEIVE", "单聊恢复机器人消息", CATEGORY_PRIVATE_MESSAGE, OfficialQqBotIntent.GROUP_AND_C2C_EVENT);
         put(kinds, "FRIEND_ADD", "添加好友", CATEGORY_FRIEND, OfficialQqBotIntent.GROUP_AND_C2C_EVENT);
         put(kinds, "FRIEND_DEL", "删除好友", CATEGORY_FRIEND, OfficialQqBotIntent.GROUP_AND_C2C_EVENT);
-        put(kinds, "GROUP_JOIN_REQUEST", "入群申请", CATEGORY_GROUP_ADMIN, OfficialQqBotIntent.GROUP_AND_C2C_EVENT);
-        put(kinds, "GROUP_MEMBER_ADD", "成员入群", CATEGORY_GROUP_ADMIN, OfficialQqBotIntent.GROUP_AND_C2C_EVENT);
-        put(kinds, "GROUP_MEMBER_REMOVE", "成员退群", CATEGORY_GROUP_ADMIN, OfficialQqBotIntent.GROUP_AND_C2C_EVENT);
+        put(kinds, "GROUP_JOIN_REQUEST", "入群申请", CATEGORY_GROUP_ADMIN, OfficialQqBotIntent.GROUP_MEMBER_EVENT);
+        put(kinds, "GROUP_MEMBER_ADD", "成员入群", CATEGORY_GROUP_ADMIN, OfficialQqBotIntent.GROUP_MEMBER_EVENT);
+        put(kinds, "GROUP_MEMBER_REMOVE", "成员退群", CATEGORY_GROUP_ADMIN, OfficialQqBotIntent.GROUP_MEMBER_EVENT);
         put(kinds, "SUBSCRIBE_MESSAGE_STATUS", "订阅消息状态", CATEGORY_OTHER, OfficialQqBotIntent.GROUP_AND_C2C_EVENT);
         put(kinds, "INTERACTION_CREATE", "互动事件", CATEGORY_INTERACTION, OfficialQqBotIntent.INTERACTION);
         put(kinds, "AT_MESSAGE_CREATE", "频道@消息", CATEGORY_GUILD, OfficialQqBotIntent.PUBLIC_GUILD_MESSAGES);

@@ -65,11 +65,16 @@ public class MilkyEventSystemLogger {
         return textFromSegments(data.get("segments"));
     }
 
+    static String maskCodes(String value) {
+        return value.replaceAll("(?<!\\p{Nd})\\p{Nd}{6}(?!\\p{Nd})", "******");
+    }
+
     static String preview(String value) {
         if (value == null || value.isBlank()) {
             return "-";
         }
-        String compact = value.replaceAll("\\s+", " ").trim();
+        // 群里会出现官网一次性验证码，独立的 6 位数字一律不落日志。
+        String compact = maskCodes(value).replaceAll("\\s+", " ").trim();
         if (compact.length() <= CONTENT_LIMIT) {
             return compact;
         }
